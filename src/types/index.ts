@@ -9,7 +9,7 @@ export interface NCBISearchResponse {
 	data: {
 		/** Absent when the reply is not valid JSON. */
 		esearchresult?: {
-			/** Absent when the search failed. */
+			/** Can be absent when the search failed. */
 			idlist?: string[];
 			count?: string;
 			retmax?: string;

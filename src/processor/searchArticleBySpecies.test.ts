@@ -105,6 +105,11 @@ describe("searchArticlesBySpecies", () => {
 			data: { esearchresult: { ERROR: "Search Backend failed" } },
 			want: "Search Backend failed",
 		},
+		{
+			name: "an ERROR message beside an empty ID list",
+			data: { esearchresult: { ERROR: "Search Backend failed", idlist: [], count: "0" } },
+			want: "Search Backend failed",
+		},
 		{ name: "text that is not JSON", data: "<html>", want: "ESearch returned no ID list" },
 	])("logs an error and returns no IDs when the reply holds $name", async ({ data, want }) => {
 		const consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});

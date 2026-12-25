@@ -80,7 +80,7 @@ async function searchIdRange(throttle: ThrottleFunction, query: string, low: num
 /**
  * Sends one ESearch request through the shared throttle.
  *
- * @throws Error if the request fails, or the reply holds no ID list
+ * @throws Error if the request fails, or the reply holds an `ERROR` or no ID list
  */
 async function requestIds(throttle: ThrottleFunction, term: string): Promise<SearchResult> {
 	let url = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pmc&term=${encodeURIComponent(
@@ -98,7 +98,7 @@ async function requestIds(throttle: ThrottleFunction, term: string): Promise<Sea
 	const result = response.data.esearchresult;
 
 	// NCBI reports a failed search inside a reply with status 200
-	if (!result?.idlist) {
+	if (!result?.idlist || result.ERROR) {
 		throw new Error(result?.ERROR ?? "ESearch returned no ID list");
 	}
 

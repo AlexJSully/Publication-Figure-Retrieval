@@ -9,7 +9,7 @@ The `searchArticleBySpecies` module handles the discovery of scientific publicat
 ```mermaid
 graph TD
     accTitle: searchArticlesBySpecies Module Architecture
-    accDescr: A species name is turned into a query, which is sent to the NCBI esearch API. The JSON response is processed to extract the PMC ID list and the total number of matches. If the reply lists every match, the ID list is returned as an array. If not, the search is repeated over PMC ID ranges, halving a range until its matches fit in one reply, and the joined ID list is returned. If a request fails or times out, or a reply holds an error instead of an ID list, the error is logged and an empty array is returned.
+    accDescr: A species name is turned into a query, which is sent to the NCBI esearch API. The JSON response is processed to extract the PMC ID list and the total number of matches. If the reply lists every match, the ID list is returned as an array. If not, the search is repeated over PMC ID ranges, halving a range until its matches fit in one reply, and the joined ID list is returned. If a request fails or times out, or a reply holds an error or no ID list, the error is logged and an empty array is returned.
 
     A[Species Name Input] --> B[Query Construction]
     B --> C[NCBI E-search API Call]
