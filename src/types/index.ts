@@ -4,19 +4,16 @@
  */
 export type ThrottleFunction = <T>(fn: () => Promise<T>) => Promise<T>;
 
-/** NCBI E-utilities API response for article search. */
+/** Body of an NCBI E-utilities ESearch reply. */
 export interface NCBISearchResponse {
-	data: {
-		/** Absent when the reply is not valid JSON. */
-		esearchresult?: {
-			/** Can be absent when the search failed. */
-			idlist?: string[];
-			count?: string;
-			retmax?: string;
-			retstart?: string;
-			/** Reason the search failed. */
-			ERROR?: string;
-		};
+	/** Absent when the reply is not valid JSON. */
+	esearchresult?: {
+		/** Can be absent when the search failed. */
+		idlist?: string[];
+		/** Number of articles matching the query. */
+		count?: string;
+		/** Reason the search failed. */
+		ERROR?: string;
 	};
 }
 
@@ -39,26 +36,6 @@ export interface XMLFigure {
 	caption?: unknown[];
 }
 
-/** Article ID element with type attribute. */
-export interface XMLArticleId {
-	$: {
-		"pub-id-type": string;
-	};
-	_: string;
-}
-
-/** Article metadata section. */
-export interface XMLArticleMeta {
-	"article-id": XMLArticleId[];
-	"article-title"?: unknown[];
-	contrib?: unknown[];
-}
-
-/** Front matter section of PMC article. */
-export interface XMLFront {
-	"article-meta": XMLArticleMeta[];
-}
-
 /** Body section of PMC article containing figures. */
 export interface XMLBody {
 	fig?: XMLFigure[];
@@ -68,7 +45,6 @@ export interface XMLBody {
 
 /** Complete PMC article structure from XML parsing. */
 export interface PMCArticle {
-	front: XMLFront[];
 	body?: XMLBody[];
 	back?: unknown[];
 }

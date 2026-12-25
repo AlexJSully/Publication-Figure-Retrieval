@@ -8,7 +8,8 @@ import { fetchArticleDetails } from "./fetchArticleDetails";
 jest.mock("axios");
 
 const mockedAxios = axios as jest.Mocked<typeof axios>;
-const cachedIDsFilePath = path.resolve(__dirname, "../output/cache/id.json");
+const outputDir = path.resolve(__dirname, "../output");
+const cachedIDsFilePath = path.join(outputDir, "cache/Homo_sapiens.json");
 
 describe("fetchArticleDetails", () => {
 	const throttle = async <T>(fn: () => Promise<T>) => fn();
@@ -28,8 +29,8 @@ describe("fetchArticleDetails", () => {
 			.map((prefix) => prefix.replace(/^PMC|\.$/g, ""));
 	}
 
-	function readCache(): string[] {
-		return JSON.parse(fs.readFileSync(cachedIDsFilePath, "utf-8"));
+	function readCache(filePath = cachedIDsFilePath): string[] {
+		return JSON.parse(fs.readFileSync(filePath, "utf-8"));
 	}
 
 	beforeEach(() => {
@@ -111,7 +112,7 @@ describe("fetchArticleDetails", () => {
 
 		expect(readCache()).toEqual(["111111"]);
 		expect(errorSpy).toHaveBeenCalledWith(
-			"Error fetching article details:",
+			"Error saving the article cache:",
 			"ENOSPC: no space left on device, write",
 			expect.objectContaining({ species }),
 		);
@@ -135,6 +136,36 @@ describe("fetchArticleDetails", () => {
 
 		expect(requestedIds()).toEqual(["654321"]);
 		expect(readCache()).toEqual(["123456", "654321"]);
+	});
+
+	it("fetches an article for each species it matches, not only the first", async () => {
+		serve([{ pmcid: "PMC123456", version: 1 }]);
+
+		await fetchArticleDetails(throttle, ["123456"], species);
+		await fetchArticleDetails(throttle, ["123456"], "Mus_musculus");
+
+		expect(requestedIds()).toEqual(["123456", "123456"]);
+		expect(readCache()).toEqual(["123456"]);
+		expect(readCache(path.join(outputDir, "cache/Mus_musculus.json"))).toEqual(["123456"]);
+	});
+
+	it("carries over IDs from the shared id.json only where the species already has the article's folder", async () => {
+		const speciesDir = path.join(outputDir, species);
+		const sharedCacheFilePath = path.join(outputDir, "cache/id.json");
+		fs.rmSync(cachedIDsFilePath);
+		fs.writeFileSync(sharedCacheFilePath, JSON.stringify(["123456", "654321"]));
+		fs.mkdirSync(path.join(speciesDir, "PMC123456"), { recursive: true });
+		serve([]);
+
+		try {
+			await fetchArticleDetails(throttle, ["123456", "654321"], species);
+		} finally {
+			fs.rmSync(speciesDir, { recursive: true, force: true });
+		}
+
+		expect(requestedIds()).toEqual(["654321"]);
+		expect(readCache()).toEqual(["123456", "654321"]);
+		expect(readCache(sharedCacheFilePath)).toEqual(["123456", "654321"]);
 	});
 
 	it("logs and makes no request for an empty ID list", async () => {

@@ -9,7 +9,7 @@ This document provides detailed workflow diagrams and explanations of the data p
 ```mermaid
 graph TD
     accTitle: Main Processing Pipeline
-    accDescr: The application starts, loads environment variables, configures API rate limiting, loads the species configuration, and initializes the throttled queue. It then loops over species, searching PMC for articles. If no articles are found it logs that and moves on; otherwise it skips the articles already in the cache, fetches each remaining article's metadata from the PMC Cloud Service, downloads and verifies the article's images, and adds the handled articles to the progress cache. The loop continues until no species remain.
+    accDescr: The application starts, loads environment variables, configures API rate limiting, loads the species configuration, and initializes the throttled queue. It then loops over species, searching PMC for articles. If there are no articles to process it logs that and moves on; otherwise it skips the articles already in the cache, fetches each remaining article's metadata from the PMC Cloud Service, downloads and verifies the article's images, and adds the handled articles to the progress cache. The loop continues until no species remain.
 
     A[Application Start] --> B[Load Environment Variables]
     B --> C[Configure API Rate Limiting]
@@ -21,7 +21,7 @@ graph TD
     G --> H[Search PMC for Articles]
     H --> I{Articles Found?}
 
-    I -->|No| J[Log No Articles Found]
+    I -->|No| J[Log No Articles to Process]
     I -->|Yes| K[Process Article Batch]
 
     J --> L{More Species?}
@@ -42,7 +42,7 @@ graph TD
 ```mermaid
 sequenceDiagram
     accTitle: Species Search Pipeline
-    accDescr: The main loop calls the search module with a species name. The module constructs a query of the form species[organism] AND (open_access[Filter] OR author_manuscript[Filter]) and sends a GET request to the NCBI esearch endpoint for the PMC database. The API returns a JSON response whose esearchresult.idlist holds up to 9,999 PMC IDs and whose count is the total number of matches. If the count is higher than the number of IDs listed, the module repeats the search over PMC ID ranges, halving a range until its matches fit in one reply, and joins the results. It returns the PMC IDs to the main loop. When no results are found it returns an empty array and the main loop logs that no articles were found.
+    accDescr: The main loop calls the search module with a species name. The module constructs a query of the form species[organism] AND (open_access[Filter] OR author_manuscript[Filter]) and sends a GET request to the NCBI esearch endpoint for the PMC database. The API returns a JSON response whose esearchresult.idlist holds up to 9,999 PMC IDs and whose count is the total number of matches. If the count is higher than the number of IDs listed, the module repeats the search over PMC ID ranges, halving a range until its matches fit in one reply, and joins the results. It returns the PMC IDs to the main loop. When no results are found it returns an empty array and the main loop logs that there are no articles to process.
 
     participant M as Main Loop
     participant S as Search Module
@@ -69,7 +69,7 @@ sequenceDiagram
 
     alt No Results Found
         S-->>M: Return Empty Array
-        M->>M: Log "No articles found"
+        M->>M: Log "No articles to process"
     end
 ```
 
@@ -78,7 +78,7 @@ sequenceDiagram
 ```mermaid
 graph TD
     accTitle: Batching and Cache Pipeline
-    accDescr: The tool loads the cached IDs from disk and takes the PMC IDs in batches of 50. It filters out the cached IDs of each batch. If the batch has no new IDs it is skipped as already cached. Otherwise the new IDs are passed to downloadFigures, and only the IDs it reports as handled are added to the cache, so failed articles are retried on the next run. The cache is saved after each batch by writing a temporary file that replaces the cache file. Processing continues until all batches are handled.
+    accDescr: The tool loads the species' cached IDs from disk and takes the PMC IDs in batches of 50. It filters out the cached IDs of each batch. If the batch has no new IDs it is skipped as already cached. Otherwise the new IDs are passed to downloadFigures, and only the IDs it reports as handled are added to the cache, so failed articles are retried on the next run. The cache is saved after each batch by writing a temporary file that replaces the cache file. Processing continues until all batches are handled.
 
     A[PMC IDs Array] --> B[Load Existing Cache]
     B --> C[Take Next Batch of 50]
@@ -200,7 +200,7 @@ graph TD
 ```mermaid
 graph TD
     accTitle: Error Recovery Workflow
-    accDescr: When an operation runs and an error occurs, the tool identifies where it happened and logs it with console.error or console.log, then continues with the next item. A species search error returns an empty array. A batch error, such as a failed cache write, leaves the cache file on disk as it was and continues with the next batch. An image that fails to download or verify is logged and the remaining images of the article are still downloaded. An article error is logged and the article is left uncached before the next article, except an article that is not in the PMC Article Datasets, which is logged and cached as handled. The cache directory is created when the cache file is missing, and an article's output directory is created when its first verified image is written. The tool does not back off or retry within a run; uncached articles are retried on the next run.
+    accDescr: When an operation runs and an error occurs, the tool identifies where it happened and logs it with console.error or console.log, then continues with the next item. A failed species search request is sent again up to three times, and then the search returns an empty array. A batch error, such as a failed cache write, leaves the cache file on disk as it was and continues with the next batch. An image that fails to download or verify is logged and the remaining images of the article are still downloaded. An article error is logged and the article is left uncached before the next article, except an article that is not in the PMC Article Datasets, which is logged and cached as handled. The cache directory is created when it is missing, and an article's output directory is created when its first verified image is written. Article and image requests are not retried within a run; uncached articles are retried on the next run.
 
     A[Operation Start] --> B[Execute Operation]
     B --> C{Error Occurred?}
@@ -208,7 +208,7 @@ graph TD
     C -->|No| D[Operation Success]
     C -->|Yes| E[Identify Where It Occurred]
 
-    E --> F[Species search: log and return empty array]
+    E --> F[Species search: retry up to 3 times, then log and return empty array]
     E --> G[Batch or cache write: log, keep previous cache file, continue next batch]
     E --> R[Image: log and continue next image]
     E --> H[Article: log, leave uncached, continue next article]
@@ -231,7 +231,7 @@ graph TD
 ```mermaid
 sequenceDiagram
     accTitle: Cache Read and Write Workflow
-    accDescr: The application initializes the cache, and the cache manager checks whether cache/id.json exists. If it exists, its contents are read and parsed into a set of IDs; if not, the cache directory is created and an empty set is initialized. For each batch the application filters cached IDs and processes the uncached IDs. The processing module returns the IDs of the articles it handled, and the application asks the cache manager to add them. The cache manager writes the updated cache to a temporary file and then renames it over cache/id.json, so an interrupted write leaves the previous cache readable. Failed articles stay uncached and are retried on the next run.
+    accDescr: For each species the application initializes the cache, and the cache manager checks whether cache/species.json exists. If it exists, its contents are read and parsed into a set of IDs. If not, the set starts from the IDs in the shared cache/id.json whose folder exists for the species, or empty when there is no such file. The cache directory is then created if it is missing. For each batch the application filters cached IDs and processes the uncached IDs. The processing module returns the IDs of the articles it handled, and the application asks the cache manager to add them. The cache manager writes the updated cache to a temporary file and then renames it over cache/species.json, so an interrupted write leaves the previous cache readable. Failed articles stay uncached and are retried on the next run.
 
     participant App as Application
     participant CM as Cache Manager
@@ -239,15 +239,17 @@ sequenceDiagram
     participant Proc as Processing Module
 
     App->>CM: Initialize Cache
-    CM->>FS: Check cache/id.json exists
+    CM->>FS: Check cache/species.json exists
 
     alt Cache File Exists
         FS-->>CM: Return file contents
         CM->>CM: Parse JSON to Set
     else Cache File Missing
-        CM->>FS: Create cache directory
-        CM->>CM: Initialize empty set
+        CM->>FS: Read shared cache/id.json if it exists
+        CM->>CM: Keep IDs with a folder for the species, or start empty
     end
+
+    CM->>FS: Create cache directory if missing
 
     CM-->>App: Return cached IDs
 
@@ -257,14 +259,14 @@ sequenceDiagram
         App->>Proc: Process uncached IDs
         Proc-->>App: Return handled PMC IDs
         App->>CM: Add handled IDs to cache
-        CM->>FS: Write updated cache to id.json.tmp
-        CM->>FS: Rename id.json.tmp to id.json
+        CM->>FS: Write updated cache to species.json.tmp
+        CM->>FS: Rename species.json.tmp to species.json
     end
 ```
 
 ### Cache Structure
 
-The cache stores each ID exactly as it was passed to `fetchArticleDetails`, which for the main pipeline is the ESearch `idlist` value. The file is a JSON array; in memory the IDs are held in a `Set`.
+Each species has its own cache file, `build/output/cache/<species>.json`. The cache stores each ID exactly as it was passed to `fetchArticleDetails`, which for the main pipeline is the ESearch `idlist` value. The file is a JSON array; in memory the IDs are held in a `Set`.
 
 ```json
 ["123456", "789012", "345678"]
@@ -341,23 +343,23 @@ The throttled queue covers ESearch requests and each article's metadata lookup o
 ```mermaid
 graph TD
     accTitle: Progress Tracking and Logging
-    accDescr: Processing starts and counters are initialized. For each species the tool logs the species start, searches articles, logs the articles found, processes batches while logging batch progress, downloads figures while logging download status, and logs species completion. It repeats for each species and logs a final summary when done.
+    accDescr: For each species the tool logs the species start and searches articles. If there are articles to process, it logs each batch and downloads the figures of the batch while logging the status of each article. If there are none, it logs that. It repeats for each species and ends without a summary.
 
-    A[Start Processing] --> B[Initialize Counters]
-    B --> C[Process Species]
+    A[Start Processing] --> C[Process Species]
     C --> D[Log Species Start]
     D --> E[Search Articles]
-    E --> F[Log Articles Found]
-    F --> G[Process Batches]
+    E --> F{Articles to Process?}
+    F -->|No| L[Log No Articles to Process]
+    F -->|Yes| G[Process Batches]
     G --> H[Log Batch Progress]
     H --> I[Download Figures]
-    I --> J[Log Download Status]
+    I --> J[Log Article Status]
     J --> K{More Batches?}
     K -->|Yes| G
-    K -->|No| L[Log Species Complete]
-    L --> M{More Species?}
+    K -->|No| M{More Species?}
+    L --> M
     M -->|Yes| C
-    M -->|No| N[Log Final Summary]
+    M -->|No| N[End]
 ```
 
 ### Example Log Output Flow
@@ -383,24 +385,19 @@ All IDs in Arabidopsis thaliana batch 51-100 are already cached.
 ```mermaid
 graph TD
     accTitle: Interrupted Process Recovery
-    accDescr: After an application restart the tool loads the cache file. If the cache exists, the cached PMC IDs are parsed and compared with the species list to identify processed work and continue from the last position, filtering cached IDs and processing the remaining ones while updating the cache incrementally. If no cache exists, a new cache is initialized and processing starts fresh.
+    accDescr: After an application restart the tool starts again from the first species. It searches each species again and loads that species' cache file. Cached PMC IDs are filtered out, the remaining ones are processed, and the cache is updated after each batch. A species with no cached IDs has all of its articles processed. The tool then moves to the next species until none remain.
 
-    A[Application Restart] --> B[Load Cache File]
-    B --> C{Cache Exists?}
+    A[Application Restart] --> B[Search Next Species Again]
+    B --> C[Load Species Cache File]
+    C --> D{Any Cached IDs?}
 
-    C -->|Yes| D[Parse Cached IDs]
-    C -->|No| E[Start Fresh Process]
-
-    D --> F[Compare with Species List]
-    F --> G[Identify Processed Species]
-    G --> H[Continue from Last Position]
-
-    H --> I[Filter Cached IDs]
-    I --> J[Process Remaining IDs]
-    J --> K[Update Cache Incrementally]
-
-    E --> L[Initialize New Cache]
-    L --> J
+    D -->|Yes| I[Filter Cached IDs]
+    D -->|No| J[Process Remaining IDs]
+    I --> J
+    J --> K[Update Cache After Each Batch]
+    K --> L{More Species?}
+    L -->|Yes| B
+    L -->|No| M[Complete]
 ```
 
 This pipeline architecture ensures robust, efficient, and resumable processing of scientific publication figures while respecting external API constraints and providing clear progress tracking throughout the entire workflow.

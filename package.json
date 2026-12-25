@@ -13,7 +13,7 @@
 		"lint:markdown": "markdownlint-cli2",
 		"regen-package-lock": "rm -rf node_modules package-lock.json && npm run audit:fix",
 		"start": "npm run build && node --env-file-if-exists=.env ./build/index.js",
-		"test:build": "rm -rf build/tests && tsc --outDir build/tests --inlineSourceMap",
+		"test:build": "node -e \"fs.rmSync('build/tests', { recursive: true, force: true })\" && tsc --outDir build/tests --inlineSourceMap",
 		"test:coverage": "npm run test:build && jest --coverage",
 		"test:watch": "node --watch-path=./src \"$npm_execpath\" test",
 		"test": "npm run test:build && jest",

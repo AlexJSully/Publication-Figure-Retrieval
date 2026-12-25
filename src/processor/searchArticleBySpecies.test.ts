@@ -1,5 +1,6 @@
 import axios from "axios";
-import { ESEARCH_MAX_IDS, EUTILS_REQUEST_TIMEOUT_MS } from "../constants";
+import { throttledQueue } from "throttled-queue";
+import { ESEARCH_MAX_IDS, ESEARCH_MAX_RETRIES, EUTILS_REQUEST_TIMEOUT_MS } from "../constants";
 import { searchArticlesBySpecies } from "./searchArticleBySpecies";
 
 jest.mock("axios");
@@ -19,6 +20,7 @@ describe("searchArticlesBySpecies", () => {
 
 	beforeEach(() => {
 		jest.clearAllMocks();
+		jest.spyOn(console, "warn").mockImplementation(() => {});
 	});
 
 	const testCases: TestCase[] = [
@@ -119,6 +121,77 @@ describe("searchArticlesBySpecies", () => {
 
 		expect(consoleErrorSpy).toHaveBeenCalledWith("Error fetching articles:", want, { species: "Homo_sapiens" });
 		consoleErrorSpy.mockRestore();
+	});
+
+	describe("when a request fails", () => {
+		const { AxiosError, isAxiosError } = jest.requireActual<typeof import("axios")>("axios");
+
+		/** Runs the search on a real queue, with its retry waits skipped. */
+		async function searchWithRetries(): Promise<string[]> {
+			const queue = throttledQueue({ maxRetries: ESEARCH_MAX_RETRIES });
+			const search = searchArticlesBySpecies(queue, "Homo_sapiens");
+			await jest.runAllTimersAsync();
+
+			return await search;
+		}
+
+		/** Returns the error axios raises for a reply with the given HTTP status. */
+		function httpError(status: number): Error {
+			const message = `Request failed with status code ${status}`;
+
+			return new AxiosError(message, undefined, undefined, undefined, { status } as never);
+		}
+
+		let errorSpy: jest.SpyInstance;
+
+		beforeEach(() => {
+			jest.useFakeTimers();
+			errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+			mockedAxios.get.mockReset();
+			mockedAxios.isAxiosError.mockImplementation(isAxiosError);
+		});
+
+		afterEach(() => {
+			jest.useRealTimers();
+			jest.restoreAllMocks();
+		});
+
+		it.each([
+			{ name: "a dropped connection", failure: () => Promise.reject(new Error("socket hang up")) },
+			{ name: "HTTP 429", failure: () => Promise.reject(httpError(429)) },
+			{ name: "HTTP 500", failure: () => Promise.reject(httpError(500)) },
+			{
+				name: "an ERROR reply",
+				failure: () => Promise.resolve({ data: { esearchresult: { ERROR: "Search Backend failed" } } }),
+			},
+		])("retries after $name and returns the IDs", async ({ failure }) => {
+			mockedAxios.get
+				.mockImplementationOnce(failure)
+				.mockResolvedValueOnce({ data: { esearchresult: { idlist: ["123456"] } } });
+
+			await expect(searchWithRetries()).resolves.toEqual(["123456"]);
+
+			expect(errorSpy).not.toHaveBeenCalled();
+		});
+
+		it("stops at the retry limit and logs the request's own error", async () => {
+			mockedAxios.get.mockRejectedValue(httpError(500));
+
+			await expect(searchWithRetries()).resolves.toEqual([]);
+
+			expect(mockedAxios.get).toHaveBeenCalledTimes(1 + ESEARCH_MAX_RETRIES);
+			expect(errorSpy).toHaveBeenCalledWith("Error fetching articles:", "Request failed with status code 500", {
+				species: "Homo_sapiens",
+			});
+		});
+
+		it("does not repeat a request NCBI rejects as invalid", async () => {
+			mockedAxios.get.mockRejectedValue(httpError(400));
+
+			await expect(searchWithRetries()).resolves.toEqual([]);
+
+			expect(mockedAxios.get).toHaveBeenCalledTimes(1);
+		});
 	});
 
 	describe("when more articles match than one ESearch reply can hold", () => {

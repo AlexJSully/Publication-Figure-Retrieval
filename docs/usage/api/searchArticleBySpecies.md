@@ -2,14 +2,14 @@
 
 ## Overview
 
-The `searchArticleBySpecies` module handles the discovery of scientific publications in NCBI's PubMed Central database based on organism/species queries. It serves as the entry point for the figure retrieval pipeline.
+The `searchArticleBySpecies` module handles the discovery of scientific publications in NCBI's PubMed Central database based on species queries. It serves as the entry point for the figure retrieval pipeline.
 
 ## Module Architecture
 
 ```mermaid
 graph TD
     accTitle: searchArticlesBySpecies Module Architecture
-    accDescr: A species name is turned into a query, which is sent to the NCBI esearch API. The JSON response is processed to extract the PMC ID list and the total number of matches. If the reply lists every match, the ID list is returned as an array. If not, the search is repeated over PMC ID ranges, halving a range until its matches fit in one reply, and the joined ID list is returned. If a request fails or times out, or a reply holds an error or no ID list, the error is logged and an empty array is returned.
+    accDescr: A species name is turned into a query, which is sent to the NCBI esearch API. The JSON response is processed to extract the PMC ID list and the total number of matches. If the reply lists every match, the ID list is returned as an array. If not, the search is repeated over PMC ID ranges, halving a range until its matches fit in one reply, and the joined ID list is returned. If a request fails or times out, or a reply holds an error or no ID list, the request is sent again up to three times; if it still fails, the error is logged and an empty array is returned.
 
     A[Species Name Input] --> B[Query Construction]
     B --> C[NCBI E-search API Call]
@@ -21,11 +21,13 @@ graph TD
     K --> C
 
     subgraph "Error Handling"
-        G[Request or Reply Error] --> H[Log Error]
+        G[Request or Reply Error] --> L{Retries Left?}
+        L -->|No| H[Log Error]
         H --> I[Return Empty Array]
     end
 
     C --> G
+    L -->|Yes| C
 ```
 
 ## Function: `searchArticlesBySpecies`
@@ -41,7 +43,7 @@ export async function searchArticlesBySpecies(throttle: ThrottleFunction, specie
 | Parameter  | Type               | Required | Description                                                      |
 | ---------- | ------------------ | -------- | ---------------------------------------------------------------- |
 | `throttle` | `ThrottleFunction` | Yes      | Throttling function from `throttled-queue` for API rate limiting |
-| `species`  | `string`           | Yes      | Species name in underscore format (e.g., "Homo_sapiens")         |
+| `species`  | `string`           | Yes      | Species name, with underscores or spaces (e.g., "Homo_sapiens")  |
 
 ### Return Value
 
@@ -64,6 +66,10 @@ const params = {
 	retmax: "9999", // The most IDs NCBI lists in one reply
 };
 ```
+
+#### Fields Searched
+
+PMC has no organism field. NCBI turns `[organism]` into a search of the MeSH terms and of all text, so an article that only mentions the species also matches. The `querytranslation` value in the reply shows the search NCBI ran.
 
 #### Query Examples
 
@@ -151,7 +157,7 @@ const pmcIds = await searchArticlesBySpecies(throttleWithKey, "Cannabis_sativa")
 		"idlist": ["123456", "789012", "345678"],
 		"translationset": [],
 		"translationstack": [],
-		"querytranslation": "Homo sapiens[Organism]"
+		"querytranslation": "(\"zea mays\"[MeSH Terms] OR (\"zea\"[All Fields] AND \"mays\"[All Fields]) OR \"zea mays\"[All Fields]) AND (\"open access\"[Filter] OR \"author manuscript\"[Filter])"
 	}
 }
 ```
@@ -178,12 +184,14 @@ ESearch lists at most 9,999 IDs for a query. When `count` is higher than the num
 
 - The higher half is searched first, so newer articles stay ahead of older ones.
 - Every range request goes through the throttle.
-- If a range request fails, the whole search returns `[]`.
+- If a range request still fails after its retries, the whole search returns `[]`.
 - If the ranges list fewer IDs than the first reply counted, the shortfall is logged and the IDs found are returned.
 
 ### Error Handling
 
-The function catches its own errors, logs them with the prefix `Error fetching articles:`, and returns `[]`, so the main loop continues with the next species:
+A request that fails, or whose reply holds an `ERROR` or no ID list, is logged as `ESearch request failed: <message>` and sent again up to 3 times (`ESEARCH_MAX_RETRIES`), 5 seconds apart (`ESEARCH_RETRY_DELAY_MS`). A request rejected with an HTTP 4xx status other than 429 is not sent again. The retries run in the throttle, which needs `maxRetries` set as in [`src/index.ts`](../../../src/index.ts); without it, `throttled-queue` allows 30.
+
+The function catches the errors that remain, logs them with the prefix `Error fetching articles:`, and returns `[]`, so the main loop continues with the next species:
 
 | Cause                                                         | Logged message                                          |
 | ------------------------------------------------------------- | ------------------------------------------------------- |
@@ -208,7 +216,7 @@ console.log(pmcIds); // [] (empty array, not an error)
 ```mermaid
 sequenceDiagram
     accTitle: searchArticlesBySpecies Pipeline Integration
-    accDescr: The main process calls searchArticlesBySpecies with a species name. The function sends an HTTP GET request to NCBI esearch and receives a JSON response with PMC IDs, sending further requests over PMC ID ranges when more articles match than one reply lists. It returns the PMC IDs to the main process. If PMC IDs are found, the main process passes them to fetchArticleDetails; otherwise it logs that no articles were found.
+    accDescr: The main process calls searchArticlesBySpecies with a species name. The function sends an HTTP GET request to NCBI esearch and receives a JSON response with PMC IDs, sending further requests over PMC ID ranges when more articles match than one reply lists. It returns the PMC IDs to the main process. If PMC IDs are found, the main process passes them to fetchArticleDetails; otherwise it logs that there are no articles to process.
 
     participant M as Main Process
     participant S as searchArticlesBySpecies
@@ -227,7 +235,7 @@ sequenceDiagram
     alt PMC IDs found
         M->>F: Pass PMC IDs for processing
     else No PMC IDs
-        M->>M: Log "No articles found"
+        M->>M: Log "No articles to process"
     end
 ```
 
@@ -305,9 +313,8 @@ describe("searchArticlesBySpecies", () => {
 1. **Empty Results for Valid Species**
 
     ```typescript
-    // Check species name format - use underscores, not spaces
-    ❌ "Homo sapiens"
-    ✅ "Homo_sapiens"
+    // Check the console: this line means the search failed, not that nothing matched
+    // Error fetching articles: <message> { species: 'Homo_sapiens' }
     ```
 
 2. **Rate Limiting Errors**

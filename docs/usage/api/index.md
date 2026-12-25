@@ -25,21 +25,21 @@ The PMC Cloud Service metadata helpers used by the downloader and the cache are 
 4. `fetchArticleDetails` splits the PMC IDs into batches of 50, skips the cached ones, and calls `downloadFigures` with the rest
 5. `downloadFigures` calls `downloadArticleImages` for one article at a time
 6. `downloadArticleImages` fetches the article's metadata from the PMC Cloud Service with `fetchArticleMetadata`, downloads each selected image, verifies its MD5 digest, and writes verified images to `build/output/[species]/[pmcid]/`
-7. `downloadFigures` returns the IDs it handled, and `fetchArticleDetails` adds them to `build/output/cache/id.json`
+7. `downloadFigures` returns the IDs it handled, and `fetchArticleDetails` adds them to `build/output/cache/[species].json`
 
 ## Pipeline Diagram
 
 ```mermaid
 flowchart TD
     accTitle: API Processing Pipeline
-    accDescr: main loads species keys and calls searchArticlesBySpecies for each species. If no PMC IDs are returned it logs that and moves to the next species. Otherwise fetchArticleDetails reads the cache file, splits the IDs into batches of 50 and skips IDs already cached; a batch with no new IDs is skipped. For a batch with new IDs it calls downloadFigures, which handles one article at a time. For each article it calls downloadArticleImages, which fetches the article metadata through the throttle by listing the PMC Cloud Service bucket for the highest article version and reading its metadata JSON. It selects one image per figure by extension priority, downloads each image, verifies its MD5 digest and writes verified images to build/output/species/pmcid. Articles whose image download completes, including articles with no selected images, and articles not in the PMC Article Datasets are reported as handled; other failures are logged and left out. fetchArticleDetails then adds only the handled IDs to the cache file and continues with the next batch.
+    accDescr: main loads species keys and calls searchArticlesBySpecies for each species. If no PMC IDs are returned it logs that and moves to the next species. Otherwise fetchArticleDetails reads the species' cache file, splits the IDs into batches of 50 and skips IDs already cached; a batch with no new IDs is skipped. For a batch with new IDs it calls downloadFigures, which handles one article at a time. For each article it calls downloadArticleImages, which fetches the article metadata through the throttle by listing the PMC Cloud Service bucket for the highest article version and reading its metadata JSON. It selects one image per figure by extension priority, downloads each image, verifies its MD5 digest and writes verified images to build/output/species/pmcid. Articles whose image download completes, including articles with no selected images, and articles not in the PMC Article Datasets are reported as handled; other failures are logged and left out. fetchArticleDetails then adds only the handled IDs to the cache file and continues with the next batch.
 
     A[main in src/index.ts] --> B[Load species keys from src/data/species.json]
     B --> C[searchArticlesBySpecies for each species]
     C --> D{PMC IDs returned?}
     D -->|No| E[Log no articles for species]
     D -->|Yes| F[fetchArticleDetails]
-    F --> G[Read cache build/output/cache/id.json]
+    F --> G[Read cache build/output/cache/species.json]
     G --> H[Batch IDs in groups of 50]
     H --> I[Skip IDs already in cache]
     I --> J{New IDs in batch?}
@@ -71,25 +71,28 @@ flowchart TD
 
 - Location: [`src/processor/searchArticleBySpecies.ts`](../../../src/processor/searchArticleBySpecies.ts)
 - Behaviour:
-    - Builds an NCBI ESearch query with `term=<species>[organism] AND (open_access[Filter] OR author_manuscript[Filter])`, using the `open_access` and `author_manuscript` filters
+    - Builds an NCBI ESearch query with `term=<species>[organism] AND (open_access[Filter] OR author_manuscript[Filter])`, using the `open_access` and `author_manuscript` filters. PMC has no organism field, so NCBI matches the species name in any part of an article's text
     - Calls `esearch.fcgi` with `db=pmc`, `retmode=json`, and `retmax=9999` (`ESEARCH_MAX_IDS`), the most IDs NCBI lists in one reply
     - Adds `api_key` when `NCBI_API_KEY` is present
     - Returns the reply's `esearchresult.idlist` when it lists every matching article
     - Otherwise repeats the query with `AND <low>:<high>[uid]`, halving the PMC ID range until each half fits in one reply, and returns all IDs with the highest range first
     - Logs `Retrieved <n> of <count> article IDs for <species>.` when the ranges list fewer IDs than the first reply counted
-    - Logs the error and returns `[]` when any request fails, or when a reply holds an `ERROR` or no ID list
+    - Sends a request again, up to 3 times (`ESEARCH_MAX_RETRIES`) and 5 seconds apart (`ESEARCH_RETRY_DELAY_MS`), when it fails or its reply holds an `ERROR` or no ID list. A request rejected with an HTTP 4xx status other than 429 is not sent again
+    - Logs the error and returns `[]` when a request still fails
     - Uses a 30 second request timeout (`EUTILS_REQUEST_TIMEOUT_MS`)
 
 ### `fetchArticleDetails(throttle, pmids, species): Promise<void>`
 
 - Location: [`src/processor/fetchArticleDetails.ts`](../../../src/processor/fetchArticleDetails.ts)
 - Behaviour:
-    - Reads/writes cached IDs in `build/output/cache/id.json`
+    - Reads/writes the species' cached IDs in `build/output/cache/<species>.json`
+    - Starts a species without a cache file from the shared `build/output/cache/id.json` when that file exists, keeping only the IDs whose folder exists under `build/output/<species>/`
     - Splits IDs into 50-item batches
     - Skips IDs already present in cache
     - Calls `downloadFigures` with the uncached IDs of each batch and waits for it to finish
     - Adds to the cache only the IDs `downloadFigures` returns, so failed articles are retried on the next run
-    - Saves the cache after each batch by writing `id.json.tmp` and renaming it to `id.json`, so an interrupted write leaves the previous cache readable
+    - Saves the cache after each batch by writing `<species>.json.tmp` and renaming it to `<species>.json`, so an interrupted write leaves the previous cache readable
+    - Logs `Error saving the article cache:` when a save fails, and continues with the next batch
 
 ### `downloadFigures(throttle, pmcIds, species): Promise<string[]>`
 

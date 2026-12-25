@@ -107,7 +107,7 @@ The tool will:
 1. Read species from [`src/data/species.json`](../src/data/species.json)
 2. Search PMC for each species (see [`src/processor/searchArticleBySpecies.ts`](../src/processor/searchArticleBySpecies.ts))
 3. For each article: fetch the article's metadata from the PMC Cloud Service, and download its images one at a time into `build/output/[species]/[pmcid]/`, writing only images that match their MD5 digest (see [`src/processor/downloadFigures.ts`](../src/processor/downloadFigures.ts) and [`src/processor/downloadArticleImages.ts`](../src/processor/downloadArticleImages.ts))
-4. Cache handled articles in `build/output/cache/id.json` to enable resume; articles that failed are not cached and are retried on the next run
+4. Cache handled articles in `build/output/cache/[species].json` to enable resume; articles that failed are not cached and are retried on the next run
 
 ### With API Key (Recommended)
 
@@ -163,7 +163,8 @@ sequenceDiagram
 ```text
 build/output/
 ├── cache/
-│   └── id.json                    # Cached PMC IDs for resume capability
+│   ├── Arabidopsis_thaliana.json  # Cached PMC IDs for resume capability, one file per species
+│   └── Cannabis_sativa.json
 ├── Arabidopsis_thaliana/
 │   ├── PMC123456/
 │   │   ├── figure1.jpg
@@ -184,15 +185,17 @@ build/output/
 
 If the process is interrupted, simply run `npm run start` again. The tool will:
 
-1. Read cached PMC IDs from `build/output/cache/id.json`
+1. Read each species' cached PMC IDs from `build/output/cache/[species].json`
 2. Skip already processed publications
 3. Continue from where it left off, retrying any article that failed on an earlier run
 
-To start fresh, delete the cache file:
+To start fresh, delete the cache directory:
 
 ```bash
-rm build/output/cache/id.json
+rm -r build/output/cache
 ```
+
+A species without its own cache file reads `build/output/cache/id.json`, a cache shared by all species, when that file exists. It keeps only the IDs whose figure folder exists for that species (see [`src/processor/fetchArticleDetails.ts`](../src/processor/fetchArticleDetails.ts)).
 
 ## Performance Considerations
 
@@ -204,13 +207,14 @@ rm build/output/cache/id.json
 
 ### Batch Processing
 
-- Article details fetched in batches of 50 PMC IDs
+- Articles are processed in batches of 50 PMC IDs, and the cache is saved after each batch
 - Efficient for large datasets
 - Memory-conscious processing
 
 ### Error Handling
 
 - Network errors are logged but don't stop execution
+- A failed ESearch request is sent again up to 3 times, 5 seconds apart
 - Media URLs outside the article version's own folder in the PMC Cloud Service are skipped
 - Each image is checked against the MD5 digest listed in the article metadata, and only verified images are written
 - An article with any failed image is not cached, so the next run retries it; images already verified stay on disk and are downloaded again on the retry
@@ -228,7 +232,7 @@ The tool processes 27 plant species defined in [`src/data/species.json`](../src/
 - Solanum lycopersicum (tomato)
 - And 20 more...
 
-Each species entry includes aliases for better search coverage:
+Each species entry lists aliases. The search uses only the entry's key, such as `Arabidopsis_thaliana`, not its aliases:
 
 ```json
 {

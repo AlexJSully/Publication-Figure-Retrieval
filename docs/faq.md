@@ -10,9 +10,9 @@ The Publication Figure Retrieval Tool is an open-source Node.js application that
 
 ### What formats are supported?
 
-- **Input**: Species names (scientific and common names)
+- **Input**: Species names, the keys of [`src/data/species.json`](../src/data/species.json)
 - **Output**: Image files listed in each article's PMC Cloud Service metadata; supported extensions are defined in the code (`IMAGE_EXTENSIONS`) and include common formats such as `jpg`, `png`, `tiff`, `gif`, and `svg` (see [`src/constants.ts`](../src/constants.ts)). Where a figure exists in several formats, only the highest-priority extension is downloaded.
-- **Data**: A progress cache file (`build/output/cache/id.json`) that stores the IDs of handled articles as a JSON array, written alongside the downloaded image files
+- **Data**: A progress cache file per species (`build/output/cache/<species>.json`) that stores the IDs of handled articles as a JSON array, written alongside the downloaded image files
 
 ### Is this tool free to use?
 
@@ -25,7 +25,7 @@ The project is open-source; consult the repository [`package.json`](../package.j
 **A:**
 
 - Node.js 26 or higher
-- 2GB available disk space (recommended)
+- Disk space for the figures, estimated at 1GB per 1,000 articles (see [Storage Considerations](./usage/index.md#storage-considerations)); one species can match over 100,000 articles
 - Stable internet connection
 
 ### Q: How do I install the tool?
@@ -59,7 +59,7 @@ Get your API key from: <https://www.ncbi.nlm.nih.gov/account/settings/>
 
 ### Q: How do I search for a specific species?
 
-**A:** Add your species to `src/data/species.json`:
+**A:** Add your species to `src/data/species.json`. The key is the search term; the aliases are not searched:
 
 ```json
 {
@@ -94,7 +94,7 @@ For available esearch parameters, refer to the [NCBI E-utilities documentation](
 The search in [`src/processor/searchArticleBySpecies.ts`](../src/processor/searchArticleBySpecies.ts) sets:
 
 - `db`: The database to search (e.g., `pmc`)
-- `term`: The search term (the code uses `<species>[organism] AND (open_access[Filter] OR author_manuscript[Filter])`)
+- `term`: The search term (the code uses `<species>[organism] AND (open_access[Filter] OR author_manuscript[Filter])`). PMC has no organism field, so NCBI matches the species name in any part of an article's text
 - `retmode`: The return mode (e.g., `json`)
 - `retmax`: The maximum number of IDs in one reply; the tool requests 9,999, the most NCBI returns
 
@@ -105,7 +105,7 @@ The search in [`src/processor/searchArticleBySpecies.ts`](../src/processor/searc
 ```text
 build/output/
 ├── cache/
-│   └── id.json
+│   └── Homo_sapiens.json
 ├── Homo_sapiens/
 │   ├── PMC123456/
 │   │   ├── figure1.jpg
@@ -143,7 +143,7 @@ const throttle = throttledQueue({ maxPerInterval: 5, interval: 1000 }); // 5 req
 const throttle = throttledQueue({ maxPerInterval: 2, interval: 2000 }); // Slower rate
 ```
 
-4. **Note**: Failed requests are logged and skipped; the tool continues with the next item rather than retrying within the same run. Articles that failed are not added to the cache, so the next `npm run start` retries them.
+4. **Note**: A failed ESearch request is sent again up to 3 times, 5 seconds apart. Other failed requests are logged and skipped; the tool continues with the next item rather than retrying within the same run. Articles that failed are not added to the cache, so the next `npm run start` retries them.
 
 Image downloads from the PMC Cloud Service do not go through the throttle; only the ESearch requests and each article's metadata lookup do.
 
@@ -153,7 +153,7 @@ Image downloads from the PMC Cloud Service do not go through the throttle; only 
 
 1. **Species not found in PMC**:
     - Check species names in `species.json`
-    - Add more aliases for better search coverage
+    - Look for `Error fetching articles:` in the console output, which means the search failed rather than found nothing
 
 2. **Articles have no figures**:
     - Some articles have no image files in their PMC Cloud Service metadata; the console shows `No images found for <PMCID>.`
@@ -171,7 +171,7 @@ Image downloads from the PMC Cloud Service do not go through the throttle; only 
 
 ### Q: How do I customize the search terms?
 
-**A:** Modify the species aliases in `src/data/species.json`:
+**A:** Change the species keys in `src/data/species.json`. The tool searches for each key and does not read the aliases:
 
 ```json
 {
@@ -239,21 +239,22 @@ console.log("Debug info:", variable);
 
 ### Q: What metadata is collected?
 
-**A:** The current implementation primarily tracks progress in `build/output/cache/id.json` and writes downloaded image files to per-species/per-PMCID directories. It reads each article's metadata JSON from the PMC Cloud Service to find its images but does not save it or generate a per-article metadata JSON file.
+**A:** The current implementation primarily tracks progress in `build/output/cache/<species>.json` and writes downloaded image files to per-species/per-PMCID directories. It reads each article's metadata JSON from the PMC Cloud Service to find its images but does not save it or generate a per-article metadata JSON file.
 
 ### Q: How are duplicate articles handled?
 
 **A:** The tool automatically handles duplicates:
 
 - Articles are identified by PMC ID
-- PMC IDs already in the cache are skipped during processing, so their figures are not downloaded again
+- PMC IDs already in a species' cache are skipped for that species, so their figures are not downloaded again
+- An article that matches several species is downloaded into the folder of each one
 - An article that failed is not cached; on the next run all of its images are downloaded again and existing files are overwritten
 
 ## Performance and Limitations
 
 ### Q: How many articles can the tool process?
 
-**A:** The tool can process thousands of articles, but consider:
+**A:** One species can match over 100,000 articles; `Arabidopsis_thaliana` matched 195,824 in December 2026. Consider:
 
 - **NCBI rate limits**: 3 requests/second without API key, 10 with key
 - **Disk space**: Each figure is typically 100KB-2MB

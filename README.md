@@ -61,20 +61,20 @@ The tool will:
 1. Process each species from `src/data/species.json`
 2. Search PMC for related articles
 3. Download figures to `build/output/[species_name]/`
-4. Cache progress in `build/output/cache/id.json`
+4. Cache progress in `build/output/cache/[species_name].json`
 
 ### Resume Capability
 
 If interrupted, simply run `npm run start` again. The tool will:
 
-- Check the cache for already processed PMC IDs
+- Check each species' cache for already processed PMC IDs
 - Resume from where it left off
 - Skip duplicate downloads
 
-To reset and start fresh, delete the cache file:
+To reset and start fresh, delete the cache directory:
 
 ```bash
-rm build/output/cache/id.json
+rm -r build/output/cache
 ```
 
 ## Output Structure
@@ -84,7 +84,8 @@ Downloaded figures are organized in a structured hierarchy:
 ```text
 build/output/
 ├── cache/
-│   └── id.json                    # Cached PMC IDs for resume capability
+│   ├── Arabidopsis_thaliana.json  # Cached PMC IDs for resume capability, one file per species
+│   └── Cannabis_sativa.json
 ├── Arabidopsis_thaliana/
 │   ├── PMC123456/
 │   │   ├── figure1.jpg

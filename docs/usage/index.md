@@ -104,7 +104,7 @@ NCBI_API_KEY=your_api_key_here
 
 ### Species Configuration
 
-Edit `src/data/species.json` to customize which species to process:
+Edit `src/data/species.json` to customize which species to process. Each key is the search term; the aliases are not searched:
 
 ```json
 {
@@ -161,8 +161,8 @@ npm run start
 
 The tool automatically:
 
-- Reads the cache file (`build/output/cache/id.json`)
-- Skips already processed PMC IDs
+- Reads each species' cache file (`build/output/cache/[species].json`)
+- Skips PMC IDs already processed for that species
 - Continues from where it left off
 - Retries articles that failed on an earlier run, since only handled articles are cached
 
@@ -172,7 +172,7 @@ The tool automatically:
 
 ```bash
 # The tool processes species sequentially to respect API limits
-# For large lists, consider running overnight or over weekends
+# At the rates below, a species with 100,000 articles takes more than a day
 npm run start
 
 # Monitor progress in real-time
@@ -263,7 +263,7 @@ echo "Batch processing complete!"
 
 ### Memory Management
 
-Images are downloaded one at a time, so memory use does not grow with the number of figures. The PMC IDs of the current species and of every cached article are held in memory.
+Images are downloaded one at a time, so memory use does not grow with the number of figures. The found and cached PMC IDs of the current species are held in memory.
 
 ### Storage Considerations
 
@@ -287,8 +287,8 @@ find build/output -name "PMC*" -type d | wc -l
 # Count downloaded figures
 find build/output -name "*.jpg" -o -name "*.png" | wc -l
 
-# Check cache status
-cat build/output/cache/id.json | jq length
+# Count handled articles per species
+jq length build/output/cache/*.json
 ```
 
 ## Next Steps

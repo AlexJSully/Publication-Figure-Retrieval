@@ -53,3 +53,9 @@ export const ESEARCH_MAX_IDS = 9999;
 
 /** Upper bound of the PMC ID range searched when a query matches more than {@link ESEARCH_MAX_IDS} articles. */
 export const MAX_PMC_UID = 999_999_999;
+
+/** Times a failed ESearch request is sent again before the search gives up. */
+export const ESEARCH_MAX_RETRIES = 3;
+
+/** Milliseconds to wait before sending a failed ESearch request again. */
+export const ESEARCH_RETRY_DELAY_MS = 5000;

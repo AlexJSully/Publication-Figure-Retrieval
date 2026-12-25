@@ -15,7 +15,7 @@ export class ArticleNotInDatasetError extends Error {
 /**
  * Throws unless `pmcId` is a string of "PMC" followed by digits, or digits alone.
  *
- * PMC IDs come from fetched article XML and are put into request URLs and file paths.
+ * PMC IDs come from ESearch replies and are put into request URLs and file paths.
  *
  * @throws Error if the PMC ID does not match {@link PMC_ID_PATTERN}
  */

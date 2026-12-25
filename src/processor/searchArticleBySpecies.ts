@@ -1,5 +1,6 @@
 import axios from "axios";
-import { ESEARCH_MAX_IDS, EUTILS_REQUEST_TIMEOUT_MS, MAX_PMC_UID } from "../constants";
+import { RetryError } from "throttled-queue";
+import { ESEARCH_MAX_IDS, ESEARCH_RETRY_DELAY_MS, EUTILS_REQUEST_TIMEOUT_MS, MAX_PMC_UID } from "../constants";
 import type { NCBISearchResponse, ThrottleFunction } from "../types";
 
 /** One ESearch reply: the IDs it lists, and how many articles match the query in total. */
@@ -13,13 +14,14 @@ interface SearchResult {
 /**
  * Fetches the PMCIDs of every article matching a species query.
  *
- * This function constructs an organism query for the specified species and calls
+ * This function constructs a query for the specified species and calls
  * the NCBI E-utilities ESearch API (`db=pmc`, `retmode=json`).
+ * PMC has no organism field, so NCBI matches the species name in any part of an article's text.
  * The query includes the `open_access` and `author_manuscript` filters.
  * When `NCBI_API_KEY` is set, it appends the key to the request.
  * When more articles match than one reply can hold, it repeats the search over PMC ID ranges.
  *
- * On request failures it logs the error and returns an empty array.
+ * When a request still fails after its retries, it logs the error and returns an empty array.
  *
  * @returns {Promise<string[]>} A promise that resolves to an array of PMCIDs.
  *
@@ -34,7 +36,7 @@ export async function searchArticlesBySpecies(
 	/** The species name to be used in the query. */
 	species: string,
 ): Promise<string[]> {
-	// Construct the organism query with the open_access and author_manuscript filters.
+	// Construct the species query with the open_access and author_manuscript filters.
 	const query = `${species}[organism] AND (open_access[Filter] OR author_manuscript[Filter])`;
 
 	try {
@@ -78,9 +80,10 @@ async function searchIdRange(throttle: ThrottleFunction, query: string, low: num
 }
 
 /**
- * Sends one ESearch request through the shared throttle.
+ * Sends one ESearch request through the shared throttle, which sends it again after a `RetryError`.
  *
- * @throws Error if the request fails, or the reply holds an `ERROR` or no ID list
+ * @throws RetryError if the request, or the search it asks for, still fails when the throttle's retries run out
+ * @throws Error if NCBI rejects the request as invalid
  */
 async function requestIds(throttle: ThrottleFunction, term: string): Promise<SearchResult> {
 	let url = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pmc&term=${encodeURIComponent(
@@ -92,9 +95,34 @@ async function requestIds(throttle: ThrottleFunction, term: string): Promise<Sea
 		url += `&api_key=${process.env.NCBI_API_KEY}`;
 	}
 
-	const response = await throttle(
-		async () => await axios.get<NCBISearchResponse["data"]>(url, { timeout: EUTILS_REQUEST_TIMEOUT_MS }),
-	);
+	return await throttle(async () => {
+		try {
+			return await sendSearch(url);
+		} catch (error: unknown) {
+			const message = error instanceof Error ? error.message : String(error);
+			console.warn(`ESearch request failed: ${message}`);
+
+			if (isRejectedAsInvalid(error)) throw error;
+
+			throw new RetryError({ retryAfter: ESEARCH_RETRY_DELAY_MS, message });
+		}
+	});
+}
+
+/** Returns whether NCBI rejected the request itself, with an HTTP 4xx status other than 429 (too many requests). */
+function isRejectedAsInvalid(error: unknown): boolean {
+	const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+
+	return status !== undefined && status >= 400 && status < 500 && status !== 429;
+}
+
+/**
+ * Requests an ESearch URL and reads the reply.
+ *
+ * @throws Error if the request fails, or the reply holds an `ERROR` or no ID list
+ */
+async function sendSearch(url: string): Promise<SearchResult> {
+	const response = await axios.get<NCBISearchResponse>(url, { timeout: EUTILS_REQUEST_TIMEOUT_MS });
 	const result = response.data.esearchresult;
 
 	// NCBI reports a failed search inside a reply with status 200
