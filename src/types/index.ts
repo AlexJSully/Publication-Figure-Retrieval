@@ -17,38 +17,6 @@ export interface NCBISearchResponse {
 	};
 }
 
-/** XML attribute structure used in parsed XML documents. */
-export interface XMLAttributes {
-	[key: string]: string;
-}
-
-/** Graphic element in PMC article XML representing a figure image. */
-export interface XMLGraphic {
-	$: XMLAttributes & {
-		"xlink:href": string;
-	};
-}
-
-/** Figure element in PMC article XML containing graphics and metadata. */
-export interface XMLFigure {
-	graphic?: XMLGraphic[];
-	label?: string[];
-	caption?: unknown[];
-}
-
-/** Body section of PMC article containing figures. */
-export interface XMLBody {
-	fig?: XMLFigure[];
-	sec?: unknown[];
-	p?: unknown[];
-}
-
-/** Complete PMC article structure from XML parsing. */
-export interface PMCArticle {
-	body?: XMLBody[];
-	back?: unknown[];
-}
-
 /** Metadata JSON for one article version in the PMC Cloud Service. */
 export interface ArticleMetadata {
 	/** PMC accession ID, e.g. "PMC4287867". */
@@ -63,15 +31,5 @@ export interface ArticleMetadata {
 export interface SpeciesData {
 	[speciesKey: string]: {
 		alias: string[];
-	};
-}
-
-/** Error with additional context for logging. */
-export interface ContextualError extends Error {
-	context?: {
-		species?: string;
-		pmcId?: string;
-		url?: string;
-		filepath?: string;
 	};
 }

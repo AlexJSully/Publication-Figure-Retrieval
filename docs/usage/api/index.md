@@ -10,12 +10,15 @@ The tool's processing pipeline is composed of five exported functions in the Typ
 - [`downloadFigures`](../../../src/processor/downloadFigures.ts) in [`src/processor/downloadFigures.ts`](../../../src/processor/downloadFigures.ts)
 - [`downloadArticleImages`](../../../src/processor/downloadArticleImages.ts) in [`src/processor/downloadArticleImages.ts`](../../../src/processor/downloadArticleImages.ts)
 
-The PMC Cloud Service metadata helpers used by the downloader and the cache are exported from [`src/processor/fetchArticleMetadata.ts`](../../../src/processor/fetchArticleMetadata.ts):
+These functions call helpers from the modules below:
 
-- [`fetchArticleMetadata`](../../../src/processor/fetchArticleMetadata.ts)
-- [`withPmcPrefix`](../../../src/processor/fetchArticleMetadata.ts)
-- [`assertValidPmcId`](../../../src/processor/fetchArticleMetadata.ts)
-- [`ArticleNotInDatasetError`](../../../src/processor/fetchArticleMetadata.ts)
+- [`src/processor/fetchArticleMetadata.ts`](../../../src/processor/fetchArticleMetadata.ts): `fetchArticleMetadata` and `ArticleNotInDatasetError`
+- [`src/processor/selectImages.ts`](../../../src/processor/selectImages.ts): `selectImages`
+- [`src/processor/articleCache.ts`](../../../src/processor/articleCache.ts): `readCache`, `writeCache` and `createCacheDir`
+- [`src/utils/pmcId.ts`](../../../src/utils/pmcId.ts): `withPmcPrefix` and `assertValidPmcId`
+- [`src/utils/outputPaths.ts`](../../../src/utils/outputPaths.ts): `OUTPUT_DIR` and `articleOutputDir`
+- [`src/utils/getErrorMessage.ts`](../../../src/utils/getErrorMessage.ts): `getErrorMessage`
+- [`src/utils/ncbiApiKey.ts`](../../../src/utils/ncbiApiKey.ts): `getNcbiApiKey`
 
 ## Execution Order
 
@@ -73,7 +76,7 @@ flowchart TD
 - Behaviour:
     - Builds an NCBI ESearch query with `term=<species>[organism] AND (open_access[Filter] OR author_manuscript[Filter])`, using the `open_access` and `author_manuscript` filters. PMC has no organism field, so NCBI matches the species name in any part of an article's text
     - Calls `esearch.fcgi` with `db=pmc`, `retmode=json`, and `retmax=9999` (`ESEARCH_MAX_IDS`), the most IDs NCBI lists in one reply
-    - Adds `api_key` when `NCBI_API_KEY` is present
+    - Adds `api_key`, without surrounding whitespace, when `NCBI_API_KEY` holds a key
     - Returns the reply's `esearchresult.idlist` when it lists every matching article
     - Otherwise repeats the query with `AND <low>:<high>[uid]`, halving the PMC ID range until each half fits in one reply, and returns all IDs with the highest range first
     - Logs `Retrieved <n> of <count> article IDs for <species>.` when the ranges list fewer IDs than the first reply counted
@@ -85,7 +88,7 @@ flowchart TD
 
 - Location: [`src/processor/fetchArticleDetails.ts`](../../../src/processor/fetchArticleDetails.ts)
 - Behaviour:
-    - Reads/writes the species' cached IDs in `build/output/cache/<species>.json`
+    - Reads/writes the species' cached IDs in `build/output/cache/<species>.json` through [`src/processor/articleCache.ts`](../../../src/processor/articleCache.ts)
     - Starts a species without a cache file from the shared `build/output/cache/id.json` when that file exists, keeping only the IDs whose folder exists under `build/output/<species>/`
     - Splits IDs into 50-item batches
     - Skips IDs already present in cache
@@ -98,7 +101,7 @@ flowchart TD
 
 - Location: [`src/processor/downloadFigures.ts`](../../../src/processor/downloadFigures.ts)
 - Behaviour:
-    - Calls `downloadArticleImages` for each PMC ID, one article at a time, with the output directory `build/output/<species>/<pmcid>`, where `<pmcid>` is the `PMC`-prefixed form from `withPmcPrefix`
+    - Calls `downloadArticleImages` for each PMC ID, one article at a time, with the output directory `build/output/<species>/<pmcid>`, where `<pmcid>` is the `PMC`-prefixed form from `withPmcPrefix`, as built by `articleOutputDir`
     - Returns the given IDs of articles whose image download completed, including those with no selected images, and of articles that throw `ArticleNotInDatasetError`
     - Logs any other failure and leaves that article out of the returned list, then continues with the next article
 
@@ -108,7 +111,7 @@ flowchart TD
 - Behaviour:
     - Throws `Invalid PMC ID` through `assertValidPmcId` unless the ID is `PMC` followed by digits, or digits alone
     - Fetches the article metadata with `fetchArticleMetadata` inside the throttle
-    - Selects image media URLs in the `pmc-oa-opendata` bucket under the article version's own `<pmcid>.<version>/` prefix, keeping one file per figure basename by the extension priority in [`src/constants.ts`](../../../src/constants.ts)
+    - Selects images with `selectImages`: media URLs in the `pmc-oa-opendata` bucket under the article version's own `<pmcid>.<version>/` prefix, keeping one file per figure basename by the extension priority in [`src/constants.ts`](../../../src/constants.ts)
     - Skips any media file name containing a `/` or `\` separator or a drive prefix such as `C:`
     - Logs `No images found for <id>.` and returns `[]` when no image is selected
     - Downloads each selected image one at a time from `https://pmc-oa-opendata.s3.amazonaws.com`, outside the throttle
@@ -132,13 +135,13 @@ flowchart TD
 
 ### `withPmcPrefix(pmcId): string`
 
-- Location: [`src/processor/fetchArticleMetadata.ts`](../../../src/processor/fetchArticleMetadata.ts)
+- Location: [`src/utils/pmcId.ts`](../../../src/utils/pmcId.ts)
 - Behaviour:
     - Returns the ID unchanged when it starts with `PMC`, otherwise prefixes it with `PMC`
 
 ### `assertValidPmcId(pmcId): asserts pmcId is string`
 
-- Location: [`src/processor/fetchArticleMetadata.ts`](../../../src/processor/fetchArticleMetadata.ts)
+- Location: [`src/utils/pmcId.ts`](../../../src/utils/pmcId.ts)
 - Behaviour:
     - Throws `Invalid PMC ID: <id>` unless the ID is a string of `PMC` followed by digits, or digits alone (`PMC_ID_PATTERN` in [`src/constants.ts`](../../../src/constants.ts))
 
@@ -150,5 +153,4 @@ flowchart TD
 
 ## Notes
 
-- `extractFigureUrls` in [`src/processor/extractFigureUrls.ts`](../../../src/processor/extractFigureUrls.ts) is currently a standalone utility and is not invoked by the active main pipeline.
 - Cache file format is a JSON array of ID strings, stored exactly as they were passed to `fetchArticleDetails` (the ESearch `idlist` values), not an object.

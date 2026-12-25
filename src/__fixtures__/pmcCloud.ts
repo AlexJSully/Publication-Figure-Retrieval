@@ -1,5 +1,6 @@
 /** Test fixture standing in for the PMC Cloud Service bucket. */
-import crypto from "crypto";
+import type { AxiosRequestConfig } from "axios";
+import crypto from "node:crypto";
 import { PMC_CLOUD_BASE_URL, PMC_CLOUD_BUCKET } from "../constants";
 
 /** One article version served by {@link fakePmcCloud}. */
@@ -15,12 +16,6 @@ export interface FakeArticle {
 	/** Identity the metadata JSON claims; defaults to the version's own `pmcid` and `version`. */
 	metadataClaims?: { pmcid?: string; version?: number };
 }
-
-/** A request handler with the shape of `axios.get`, as passed to `mockImplementation`. */
-export type FakeGet = (
-	url: string,
-	config?: { params?: Record<string, unknown>; responseType?: string },
-) => Promise<{ data: unknown }>;
 
 /** Returns the hex MD5 digest of `content`. */
 export function md5Of(content: string | Buffer): string {
@@ -43,7 +38,10 @@ export function mediaUrl(pmcid: string, version: number, name: string, md5?: str
  * does in Node. A URL in `failingUrls` rejects with a 500 error, and any other unknown URL rejects with a 404
  * error.
  */
-export function fakePmcCloud(articles: FakeArticle[], failingUrls: string[] = []): FakeGet {
+export function fakePmcCloud(
+	articles: FakeArticle[],
+	failingUrls: string[] = [],
+): (url: string, config?: AxiosRequestConfig) => Promise<{ data: unknown }> {
 	return async (url, config) => {
 		if (failingUrls.includes(url)) {
 			throw new Error("Request failed with status code 500");

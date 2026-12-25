@@ -9,14 +9,14 @@
  * Priority rationale:
  * - jpg/jpeg: Best balance of quality and file size, most common
  * - png: Lossless compression, supports transparency
- * - tiff: High quality, but large file sizes
+ * - tif/tiff: High quality, but large file sizes
  * - webp: Modern format with good compression
  * - gif: Limited colours, mainly for animations
  * - svg: Vector format, scalable
  * - ico: Icon format, typically low resolution
  * - heif: Modern format, not widely supported
  */
-export const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "tiff", "webp", "gif", "svg", "ico", "heif"] as const;
+export const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "tif", "tiff", "webp", "gif", "svg", "ico", "heif"] as const;
 
 /** Priority map for image extensions (lower number = higher priority). */
 export const IMAGE_EXTENSION_PRIORITY: Record<string, number> = IMAGE_EXTENSIONS.reduce(
@@ -44,6 +44,9 @@ export const PMC_CLOUD_BASE_URL = `https://${PMC_CLOUD_BUCKET}.s3.amazonaws.com`
 
 /** Milliseconds to wait for a PMC Cloud Service response. */
 export const PMC_CLOUD_REQUEST_TIMEOUT_MS = 30000;
+
+/** URL of the NCBI E-utilities ESearch endpoint. */
+export const ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi";
 
 /** Milliseconds to wait for an NCBI E-utilities response. */
 export const EUTILS_REQUEST_TIMEOUT_MS = 30000;

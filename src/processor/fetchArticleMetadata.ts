@@ -1,7 +1,9 @@
 import axios from "axios";
 import xml2js from "xml2js";
-import { PMC_CLOUD_BASE_URL, PMC_CLOUD_REQUEST_TIMEOUT_MS, PMC_ID_PATTERN } from "../constants";
+import { PMC_CLOUD_BASE_URL, PMC_CLOUD_REQUEST_TIMEOUT_MS } from "../constants";
 import type { ArticleMetadata } from "../types";
+import { getErrorMessage } from "../utils/getErrorMessage";
+import { assertValidPmcId, withPmcPrefix } from "../utils/pmcId";
 
 /** Error thrown when an article has no version in the PMC Article Datasets. */
 export class ArticleNotInDatasetError extends Error {
@@ -10,24 +12,6 @@ export class ArticleNotInDatasetError extends Error {
 		super(`Article ${pmcId} is not in the PMC Article Datasets`);
 		this.name = "ArticleNotInDatasetError";
 	}
-}
-
-/**
- * Throws unless `pmcId` is a string of "PMC" followed by digits, or digits alone.
- *
- * PMC IDs come from ESearch replies and are put into request URLs and file paths.
- *
- * @throws Error if the PMC ID does not match {@link PMC_ID_PATTERN}
- */
-export function assertValidPmcId(pmcId: unknown): asserts pmcId is string {
-	if (typeof pmcId !== "string" || !PMC_ID_PATTERN.test(pmcId)) {
-		throw new Error(`Invalid PMC ID: ${JSON.stringify(pmcId)}`);
-	}
-}
-
-/** Returns the PMC ID with its "PMC" prefix, adding it to a digits-only ID. */
-export function withPmcPrefix(pmcId: string): string {
-	return pmcId.startsWith("PMC") ? pmcId : `PMC${pmcId}`;
 }
 
 /**
@@ -76,8 +60,7 @@ export async function fetchArticleMetadata(pmcId: string): Promise<ArticleMetada
 			throw error;
 		}
 
-		const errorMessage = error instanceof Error ? error.message : String(error);
-		throw new Error(`Failed to fetch metadata for ${pmcIdWithPrefix}: ${errorMessage}`, { cause: error });
+		throw new Error(`Failed to fetch metadata for ${pmcIdWithPrefix}: ${getErrorMessage(error)}`, { cause: error });
 	}
 }
 

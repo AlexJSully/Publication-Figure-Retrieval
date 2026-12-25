@@ -4,9 +4,7 @@ import speciesData from "./data/species.json";
 import { fetchArticleDetails } from "./processor/fetchArticleDetails";
 import { searchArticlesBySpecies } from "./processor/searchArticleBySpecies";
 import type { SpeciesData } from "./types";
-
-/** The API key for the NCBI E-utilities. */
-const ncbiApiKey = process?.env?.NCBI_API_KEY;
+import { getNcbiApiKey } from "./utils/ncbiApiKey";
 
 /**
  * The number of API calls allowed per second.
@@ -14,7 +12,7 @@ const ncbiApiKey = process?.env?.NCBI_API_KEY;
  * Otherwise, we are limited to 3 calls per second.
  * See [Entrez Programming Utilities Help](https://www.ncbi.nlm.nih.gov/books/NBK25497/) for more information.
  */
-const callsPerSecond = ncbiApiKey ? 10 : 3;
+const callsPerSecond = getNcbiApiKey() ? 10 : 3;
 
 /** Throttled queue for the API */
 const throttle = throttledQueue({

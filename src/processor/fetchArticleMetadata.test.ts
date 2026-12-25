@@ -1,7 +1,7 @@
 import axios from "axios";
 import { fakePmcCloud } from "../__fixtures__/pmcCloud";
 import { PMC_CLOUD_BASE_URL } from "../constants";
-import { ArticleNotInDatasetError, fetchArticleMetadata, withPmcPrefix } from "./fetchArticleMetadata";
+import { ArticleNotInDatasetError, fetchArticleMetadata } from "./fetchArticleMetadata";
 
 jest.mock("axios");
 
@@ -18,7 +18,7 @@ describe("fetchArticleMetadata", () => {
 				{ pmcid: "PMC123", version: 1, files: { "first.jpg": "first" } },
 				{ pmcid: "PMC123", version: 2, files: { "old.jpg": "old" } },
 				{ pmcid: "PMC123", version: 10, files: { "new.jpg": "new" } },
-			]) as typeof axios.get,
+			]),
 		);
 
 		const metadata = await fetchArticleMetadata("PMC123");
@@ -32,7 +32,7 @@ describe("fetchArticleMetadata", () => {
 	});
 
 	it("lists versions under the PMC-prefixed ID when given digits only", async () => {
-		mockedAxios.get.mockImplementation(fakePmcCloud([{ pmcid: "PMC123", version: 1 }]) as typeof axios.get);
+		mockedAxios.get.mockImplementation(fakePmcCloud([{ pmcid: "PMC123", version: 1 }]));
 
 		const metadata = await fetchArticleMetadata("123");
 
@@ -44,7 +44,7 @@ describe("fetchArticleMetadata", () => {
 	});
 
 	it("rejects with ArticleNotInDatasetError when the article has no versions", async () => {
-		mockedAxios.get.mockImplementation(fakePmcCloud([{ pmcid: "PMC999", version: 1 }]) as typeof axios.get);
+		mockedAxios.get.mockImplementation(fakePmcCloud([{ pmcid: "PMC999", version: 1 }]));
 
 		const result = fetchArticleMetadata("PMC123");
 
@@ -54,10 +54,7 @@ describe("fetchArticleMetadata", () => {
 
 	it("rejects with the request failure when the metadata cannot be fetched", async () => {
 		mockedAxios.get.mockImplementation(
-			fakePmcCloud(
-				[{ pmcid: "PMC123", version: 1 }],
-				[`${PMC_CLOUD_BASE_URL}/metadata/PMC123.1.json`],
-			) as typeof axios.get,
+			fakePmcCloud([{ pmcid: "PMC123", version: 1 }], [`${PMC_CLOUD_BASE_URL}/metadata/PMC123.1.json`]),
 		);
 
 		await expect(fetchArticleMetadata("PMC123")).rejects.toThrow(
@@ -76,9 +73,7 @@ describe("fetchArticleMetadata", () => {
 		{ field: "article", metadataClaims: { pmcid: "PMC999" }, want: "names PMC999.1, not PMC123.1" },
 		{ field: "version", metadataClaims: { version: 2 }, want: "names PMC123.2, not PMC123.1" },
 	])("rejects metadata naming a different $field than the one requested", async ({ metadataClaims, want }) => {
-		mockedAxios.get.mockImplementation(
-			fakePmcCloud([{ pmcid: "PMC123", version: 1, metadataClaims }]) as typeof axios.get,
-		);
+		mockedAxios.get.mockImplementation(fakePmcCloud([{ pmcid: "PMC123", version: 1, metadataClaims }]));
 
 		await expect(fetchArticleMetadata("PMC123")).rejects.toThrow(want);
 	});
@@ -92,14 +87,5 @@ describe("fetchArticleMetadata", () => {
 		await expect(fetchArticleMetadata(pmcId)).rejects.toThrow("Invalid PMC ID");
 
 		expect(mockedAxios.get).not.toHaveBeenCalled();
-	});
-});
-
-describe("withPmcPrefix", () => {
-	it.each([
-		{ id: "123", want: "PMC123" },
-		{ id: "PMC123", want: "PMC123" },
-	])("returns $want for $id", ({ id, want }) => {
-		expect(withPmcPrefix(id)).toBe(want);
 	});
 });

@@ -1,11 +1,7 @@
-import fs from "fs";
-import path from "path";
 import type { ThrottleFunction } from "../types";
+import { getErrorMessage } from "../utils/getErrorMessage";
+import { createCacheDir, readCache, writeCache } from "./articleCache";
 import { downloadFigures } from "./downloadFigures";
-import { withPmcPrefix } from "./fetchArticleMetadata";
-
-/** Directory holding the downloaded figures and the caches. */
-const outputDir = path.resolve(__dirname, "../output");
 
 /**
  * Fetches article metadata and figures based on PMCIDs in batches of 50.
@@ -34,17 +30,17 @@ export async function fetchArticleDetails(
 	/** Number of PMC IDs processed between cache writes. */
 	const batchSize = 50;
 
-	/** Path to the species' cached IDs file. */
-	const cachedIDsFilePath = path.join(outputDir, "cache", `${species}.json`);
+	/** The species name as shown in log messages. */
+	const speciesName = species.replaceAll("_", " ");
 	/** IDs of the species' articles handled so far, in the order they were handled. */
-	const cachedIDs = readCache(cachedIDsFilePath, species);
+	const cachedIDs = readCache(species);
 
 	// Ensure cache directory exists before first write.
-	fs.mkdirSync(path.dirname(cachedIDsFilePath), { recursive: true });
+	createCacheDir();
 
 	// Nothing to fetch for an empty ID list.
 	if (!pmids || pmids.length === 0) {
-		console.log(`No PMC IDs provided for ${species.replace("_", " ")}.`);
+		console.log(`No PMC IDs provided for ${speciesName}.`);
 		return;
 	}
 
@@ -56,16 +52,12 @@ export async function fetchArticleDetails(
 		const newBatch = batch.filter((id) => !cachedIDs.has(id));
 
 		if (newBatch.length === 0) {
-			console.log(
-				`All IDs in ${species.replace("_", " ")} batch ${i + 1}-${i + batch.length} are already cached.`,
-			);
+			console.log(`All IDs in ${speciesName} batch ${i + 1}-${i + batch.length} are already cached.`);
 
 			continue;
 		}
 
-		console.log(
-			`Fetching ${species.replace("_", " ")} article details for batch ${i + 1}-${i + newBatch.length}...`,
-		);
+		console.log(`Fetching ${speciesName} article details for batch ${i + 1}-${i + batch.length}...`);
 
 		const handledIds = await downloadFigures(throttle, newBatch, species);
 
@@ -73,42 +65,9 @@ export async function fetchArticleDetails(
 		handledIds.forEach((id) => cachedIDs.add(id));
 
 		try {
-			writeCache(cachedIDsFilePath, cachedIDs);
+			writeCache(species, cachedIDs);
 		} catch (error: unknown) {
-			const errorMessage = error instanceof Error ? error.message : String(error);
-			console.error("Error saving the article cache:", errorMessage, { species, batch: i });
+			console.error("Error saving the article cache:", getErrorMessage(error), { species, batch: i });
 		}
 	}
-}
-
-/**
- * Returns the IDs of the species' articles handled on earlier runs.
- *
- * A species without its own cache file starts from `id.json`, a cache shared by all species, keeping only the IDs
- * whose figure folder exists for this species.
- */
-function readCache(filePath: string, species: string): Set<string> {
-	if (fs.existsSync(filePath)) {
-		return new Set<string>(JSON.parse(fs.readFileSync(filePath, "utf-8")));
-	}
-
-	const sharedFilePath = path.join(path.dirname(filePath), "id.json");
-	if (!fs.existsSync(sharedFilePath)) return new Set();
-
-	const sharedIDs: string[] = JSON.parse(fs.readFileSync(sharedFilePath, "utf-8"));
-
-	return new Set(sharedIDs.filter((id) => fs.existsSync(path.join(outputDir, species, withPmcPrefix(id)))));
-}
-
-/**
- * Saves the cached IDs as a JSON array.
- *
- * The array is written to a temporary file that then replaces the cache, so a write that stops part-way leaves the
- * previous cache readable.
- */
-function writeCache(filePath: string, cachedIDs: Set<string>): void {
-	const temporaryFilePath = `${filePath}.tmp`;
-
-	fs.writeFileSync(temporaryFilePath, JSON.stringify([...cachedIDs], null, 2));
-	fs.renameSync(temporaryFilePath, filePath);
 }

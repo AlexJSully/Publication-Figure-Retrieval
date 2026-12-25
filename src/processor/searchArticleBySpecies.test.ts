@@ -93,6 +93,33 @@ describe("searchArticlesBySpecies", () => {
 		expect(terms).toEqual(["Homo_sapiens[organism] AND (open_access[Filter] OR author_manuscript[Filter])"]);
 	});
 
+	describe("API key", () => {
+		afterEach(() => {
+			jest.restoreAllMocks();
+		});
+
+		/** Returns the `api_key` parameter sent when `NCBI_API_KEY` holds `key`, or null when none is sent. */
+		async function requestedApiKey(key: string | undefined): Promise<string | null> {
+			jest.replaceProperty(process, "env", { ...process.env, NCBI_API_KEY: key });
+			mockedAxios.get.mockResolvedValue({ data: { esearchresult: { idlist: [] } } });
+			await searchArticlesBySpecies(throttle, "Homo_sapiens");
+
+			return new URL(mockedAxios.get.mock.calls[0]?.[0] ?? "").searchParams.get("api_key");
+		}
+
+		it("is sent with the search when NCBI_API_KEY is set", async () => {
+			await expect(requestedApiKey("test-key")).resolves.toBe("test-key");
+		});
+
+		it("is sent without the line ending NCBI_API_KEY holds", async () => {
+			await expect(requestedApiKey("test-key\r\n")).resolves.toBe("test-key");
+		});
+
+		it("is left out of the search when NCBI_API_KEY is not set", async () => {
+			await expect(requestedApiKey(undefined)).resolves.toBeNull();
+		});
+	});
+
 	it("sets a timeout so a stalled connection cannot hang the run", async () => {
 		mockedAxios.get.mockResolvedValue({ data: { esearchresult: { idlist: [] } } });
 

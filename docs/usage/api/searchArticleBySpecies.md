@@ -59,12 +59,13 @@ export async function searchArticlesBySpecies(throttle: ThrottleFunction, specie
 // Query construction with the open_access and author_manuscript filters.
 const query = `${species}[organism] AND (open_access[Filter] OR author_manuscript[Filter])`;
 const baseUrl = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi";
-const params = {
+const params = new URLSearchParams({
 	db: "pmc", // PubMed Central database
-	term: encodeURIComponent(query),
+	term: query,
 	retmode: "json", // JSON response format
 	retmax: "9999", // The most IDs NCBI lists in one reply
-};
+});
+const url = `${baseUrl}?${params}`;
 ```
 
 #### Fields Searched
@@ -76,11 +77,11 @@ PMC has no organism field. NCBI turns `[organism]` into a search of the MeSH ter
 ```typescript
 // Human articles
 const humanQuery = "Homo_sapiens[organism] AND (open_access[Filter] OR author_manuscript[Filter])";
-// URL: ...esearch.fcgi?db=pmc&term=Homo_sapiens%5Borganism%5D%20AND%20(open_access%5BFilter%5D%20OR%20author_manuscript%5BFilter%5D)&retmode=json&retmax=9999
+// URL: ...esearch.fcgi?db=pmc&term=Homo_sapiens%5Borganism%5D+AND+%28open_access%5BFilter%5D+OR+author_manuscript%5BFilter%5D%29&retmode=json&retmax=9999
 
 // Plant model organism
 const plantQuery = "Arabidopsis_thaliana[organism] AND (open_access[Filter] OR author_manuscript[Filter])";
-// URL: ...esearch.fcgi?db=pmc&term=Arabidopsis_thaliana%5Borganism%5D%20AND%20(open_access%5BFilter%5D%20OR%20author_manuscript%5BFilter%5D)&retmode=json&retmax=9999
+// URL: ...esearch.fcgi?db=pmc&term=Arabidopsis_thaliana%5Borganism%5D+AND+%28open_access%5BFilter%5D+OR+author_manuscript%5BFilter%5D%29&retmode=json&retmax=9999
 ```
 
 ### Usage Examples

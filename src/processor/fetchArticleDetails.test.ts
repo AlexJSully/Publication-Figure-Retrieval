@@ -1,6 +1,6 @@
-import axios from "axios";
-import fs from "fs";
-import path from "path";
+import axios, { type AxiosRequestConfig } from "axios";
+import fs from "node:fs";
+import path from "node:path";
 import { type FakeArticle, fakePmcCloud } from "../__fixtures__/pmcCloud";
 import { PMC_CLOUD_BASE_URL } from "../constants";
 import { fetchArticleDetails } from "./fetchArticleDetails";
@@ -18,7 +18,7 @@ describe("fetchArticleDetails", () => {
 	let errorSpy: jest.SpyInstance;
 
 	function serve(articles: FakeArticle[], failingUrls: string[] = []) {
-		mockedAxios.get.mockImplementation(fakePmcCloud(articles, failingUrls) as typeof axios.get);
+		mockedAxios.get.mockImplementation(fakePmcCloud(articles, failingUrls));
 	}
 
 	/** Returns the PMC IDs whose versions were looked up, in order. */
@@ -84,13 +84,13 @@ describe("fetchArticleDetails", () => {
 		const ids = Array.from({ length: 51 }, (_, index) => String(1000 + index));
 		const bucket = fakePmcCloud([]);
 		let cacheAtSecondBatch: string[] = [];
-		mockedAxios.get.mockImplementation((async (url: string, config?: { params?: Record<string, unknown> }) => {
+		mockedAxios.get.mockImplementation(async (url: string, config?: AxiosRequestConfig) => {
 			if (config?.params?.prefix === `PMC${ids[50]}.`) {
 				cacheAtSecondBatch = readCache();
 			}
 
 			return bucket(url, config);
-		}) as typeof axios.get);
+		});
 
 		await fetchArticleDetails(throttle, ids, species);
 
@@ -136,6 +136,21 @@ describe("fetchArticleDetails", () => {
 
 		expect(requestedIds()).toEqual(["654321"]);
 		expect(readCache()).toEqual(["123456", "654321"]);
+	});
+
+	it("logs the range of the whole batch when some of its IDs are cached", async () => {
+		fs.writeFileSync(cachedIDsFilePath, JSON.stringify(["123456"]));
+		serve([]);
+
+		await fetchArticleDetails(throttle, ["123456", "654321"], species);
+
+		expect(logSpy).toHaveBeenCalledWith("Fetching Homo sapiens article details for batch 1-2...");
+	});
+
+	it("logs a species name of more than two words without underscores", async () => {
+		await fetchArticleDetails(throttle, [], "Saccharum_hybrid_cultivar");
+
+		expect(logSpy).toHaveBeenCalledWith("No PMC IDs provided for Saccharum hybrid cultivar.");
 	});
 
 	it("fetches an article for each species it matches, not only the first", async () => {
