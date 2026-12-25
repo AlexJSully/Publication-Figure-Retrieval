@@ -16,7 +16,6 @@ describe("extractFigureUrls", () => {
 			name: "returns absolute URLs for figures with extensions",
 			input: {
 				article: {
-					front: [],
 					body: [
 						{
 							fig: [
@@ -41,7 +40,6 @@ describe("extractFigureUrls", () => {
 			name: "adds .jpg extension if not present",
 			input: {
 				article: {
-					front: [],
 					body: [
 						{
 							fig: [
@@ -63,7 +61,6 @@ describe("extractFigureUrls", () => {
 			name: "returns empty array if no figures are found",
 			input: {
 				article: {
-					front: [],
 					body: [
 						{
 							fig: [],
@@ -77,9 +74,7 @@ describe("extractFigureUrls", () => {
 		{
 			name: "returns empty array if no body section is present",
 			input: {
-				article: {
-					front: [],
-				},
+				article: {},
 				pmcId: "123456",
 			},
 			want: [],
@@ -88,7 +83,6 @@ describe("extractFigureUrls", () => {
 			name: "handles multiple image formats correctly",
 			input: {
 				article: {
-					front: [],
 					body: [
 						{
 							fig: [
@@ -115,7 +109,6 @@ describe("extractFigureUrls", () => {
 			name: "handles PMC IDs that already include PMC prefix",
 			input: {
 				article: {
-					front: [],
 					body: [
 						{
 							fig: [

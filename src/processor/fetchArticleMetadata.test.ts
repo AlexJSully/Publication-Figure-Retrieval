@@ -65,6 +65,13 @@ describe("fetchArticleMetadata", () => {
 		);
 	});
 
+	it("keeps the original error as the cause of a failed request", async () => {
+		const requestError = new Error("socket hang up");
+		mockedAxios.get.mockRejectedValue(requestError);
+
+		await expect(fetchArticleMetadata("PMC123")).rejects.toHaveProperty("cause", requestError);
+	});
+
 	it.each([
 		{ field: "article", metadataClaims: { pmcid: "PMC999" }, want: "names PMC999.1, not PMC123.1" },
 		{ field: "version", metadataClaims: { version: 2 }, want: "names PMC123.2, not PMC123.1" },

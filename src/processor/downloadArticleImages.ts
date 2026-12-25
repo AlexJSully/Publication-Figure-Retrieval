@@ -135,11 +135,11 @@ async function downloadImage(image: ImageObject, outputDir: string): Promise<voi
 		throw new Error("the metadata lists no MD5 digest to verify against");
 	}
 
-	const response = await axios.get<ArrayBuffer>(`${PMC_CLOUD_BASE_URL}/${image.key}`, {
+	const response = await axios.get<Buffer>(`${PMC_CLOUD_BASE_URL}/${image.key}`, {
 		responseType: "arraybuffer",
 		timeout: PMC_CLOUD_REQUEST_TIMEOUT_MS,
 	});
-	const content = Buffer.from(response.data);
+	const content = response.data;
 	const digest = crypto.createHash("md5").update(content).digest("hex");
 
 	if (digest !== image.md5) {

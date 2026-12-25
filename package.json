@@ -12,30 +12,30 @@
 		"prettier": "prettier --write ./",
 		"lint:markdown": "markdownlint-cli2",
 		"regen-package-lock": "rm -rf node_modules package-lock.json && npm run audit:fix",
-		"start": "npm run build && node ./build/index.js",
-		"test:coverage": "jest --coverage",
-		"test:watch": "jest --watch",
-		"test": "jest",
+		"start": "npm run build && node --env-file-if-exists=.env ./build/index.js",
+		"test:build": "node -e \"fs.rmSync('build/tests', { recursive: true, force: true })\" && tsc --outDir build/tests --inlineSourceMap",
+		"test:coverage": "npm run test:build && jest --coverage",
+		"test:watch": "node --watch-path=./src \"$npm_execpath\" test",
+		"test": "npm run test:build && jest",
 		"validate": "npm run prettier && npm run eslint && npm run lint:markdown && npm run test && npm run build"
 	},
 	"dependencies": {
-		"axios": "^1.20.0",
-		"throttled-queue": "^3.0.0",
+		"axios": "^1.22.0",
+		"throttled-queue": "^4.0.3",
 		"xml2js": "^0.6.2"
 	},
 	"devDependencies": {
-		"@trivago/prettier-plugin-sort-imports": "^6.0.2",
+		"@babel/eslint-parser": "^8.1.7",
+		"@eslint/js": "^10.0.1",
+		"@trivago/prettier-plugin-sort-imports": "^7.0.0",
 		"@types/jest": "^30.0.0",
-		"@types/node": "^26.6.2",
+		"@types/node": "^26.6.12",
 		"@types/xml2js": "^0.4.14",
-		"eslint": "^10.11.0",
-		"eslint-plugin-node": "^11.1.0",
-		"globals": "^17.12.0",
+		"eslint": "^10.16.0",
 		"jest": "^30.5.2",
-		"markdownlint-cli2": "^0.23.3",
-		"prettier": "^3.9.9",
-		"ts-jest": "^29.4.14",
-		"typescript": "^6.0.3"
+		"markdownlint-cli2": "^0.24.2",
+		"prettier": "^3.10.2",
+		"typescript": "^7.0.2"
 	},
 	"contributors": [
 		{

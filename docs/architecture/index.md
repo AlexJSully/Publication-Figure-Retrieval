@@ -9,7 +9,7 @@ The Publication Figure Retrieval Tool follows a modular, pipeline-based architec
 ```mermaid
 graph TB
     accTitle: High-Level System Architecture
-    accDescr: Inputs (species configuration, environment variables, and API keys) feed the main orchestrator, which drives the search, fetch, parse, and download modules. The search and fetch modules call the NCBI E-utilities API and PMC database. The download module reads article metadata and images from the PMC Cloud Service and writes verified images to the output file system and progress tracking, while the fetch module writes handled PMC IDs to the cache. A throttled queue mediates the search and fetch requests and the download module's metadata requests under an API rate controller; image downloads do not go through the queue.
+    accDescr: Inputs (species configuration, environment variables, and API keys) feed the main orchestrator, which drives the search, fetch, figures, and download modules. The search module calls the NCBI E-utilities API, which queries the PMC database. The download module reads article metadata and images from the PMC Cloud Service and writes verified images to the output file system and progress tracking, while the fetch module writes handled PMC IDs to the cache. A throttled queue mediates the search requests and the download module's metadata requests under an API rate controller; image downloads do not go through the queue.
 
     subgraph "Input Layer"
         A[Species Configuration]
@@ -21,7 +21,7 @@ graph TB
         D[Main Orchestrator]
         E[Search Module]
         F[Fetch Module]
-        G[Parse Module]
+        G[Figures Module]
         H[Download Module]
     end
 
@@ -48,11 +48,10 @@ graph TB
 
     D --> E
     E --> I
+    I --> J
     I --> E
 
     E --> F
-    F --> J
-    J --> F
 
     F --> G
     G --> H
@@ -64,7 +63,6 @@ graph TB
     H --> M
 
     N --> E
-    N --> F
     N --> H
     O --> N
 ```
@@ -78,7 +76,7 @@ The central coordinator that manages the entire workflow:
 ```mermaid
 flowchart TD
     accTitle: Main Orchestrator Control Flow
-    accDescr: The orchestrator initializes the throttle queue, loads the species list, and processes each species by searching articles. If articles are found it fetches article details, otherwise it logs that no articles were found. It then processes the next species, repeating until no species remain, at which point it completes.
+    accDescr: The orchestrator initializes the throttle queue, loads the species list, and processes each species by searching articles. If articles are found it fetches article details, otherwise it logs that there are no articles to process. It then processes the next species, repeating until no species remain, at which point it completes.
 
     A[Initialize Throttle Queue] --> B[Load Species List]
     B --> C[Process Each Species]
@@ -107,7 +105,7 @@ Handles publication discovery through NCBI's E-utilities API:
 ```mermaid
 sequenceDiagram
     accTitle: Search Module Request Sequence
-    accDescr: The search module constructs a species organism query with the open_access and author_manuscript filters, then sends a GET request to the NCBI esearch endpoint for the PMC database. The API returns a JSON response, and the module returns its ID list to the caller.
+    accDescr: The search module constructs a species query with the open_access and author_manuscript filters, then sends a GET request to the NCBI esearch endpoint for the PMC database. The API returns a JSON response with up to 9,999 PMC IDs and the total number of matches. If more articles match than the reply lists, the module repeats the search over PMC ID ranges, halving each range until its matches fit in one reply. The module returns the full ID list to the caller.
 
     participant SM as Search Module
     participant API as NCBI E-utilities
@@ -116,7 +114,12 @@ sequenceDiagram
     SM->>SM: Construct Query String
     SM->>API: GET esearch.fcgi?db=pmc&term=species query
     API-->>SM: JSON Response with PMC IDs
-    SM->>SM: Extract ID List
+    opt More matches than the reply lists
+        loop Until each PMC ID range fits in one reply
+            SM->>API: GET esearch.fcgi with a PMC ID range
+            API-->>SM: JSON Response with PMC IDs
+        end
+    end
     SM-->>Main: Return PMC ID Array
 ```
 
@@ -125,26 +128,31 @@ sequenceDiagram
 ```typescript
 // Query construction with the open_access and author_manuscript filters.
 const query = `${species}[organism] AND (open_access[Filter] OR author_manuscript[Filter])`;
-const url = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pmc&term=${encodeURIComponent(query)}&retmode=json&retmax=1000000`;
+const url = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pmc&term=${encodeURIComponent(query)}&retmode=json&retmax=9999`;
 ```
+
+**Searches above 9,999 matches:**
+
+ESearch lists at most 9,999 PMC IDs per query. When a query matches more, the module adds a PMC ID range such as `AND 1:500000000[uid]` to the query and halves the range until the matches of each half fit in one reply. The higher half is searched first, so newer articles stay ahead of older ones. If a range still fails after its retries, the error is logged and the species returns an empty list rather than a partial one.
+
+PMC has no organism field, so NCBI matches the species name in any part of an article's text (see [Fields Searched](../usage/api/searchArticleBySpecies.md#fields-searched)).
 
 For further details on the E-utilities API, refer to the [NCBI E-utilities documentation](https://www.ncbi.nlm.nih.gov/books/NBK25501/).
 
 ### 3. Fetch Module (`src/processor/fetchArticleDetails.ts`)
 
-Retrieves detailed article metadata and content:
+Splits the PMC IDs into batches, skips the cached ones, and tracks progress:
 
 ```mermaid
 graph TD
     accTitle: Fetch Module Batch Processing
-    accDescr: The fetch module batches PMC IDs and checks the cache. A batch whose IDs are all cached is skipped. Otherwise the uncached IDs are fetched as article details, and the XML response is handed to parseFigures, which processes each article's figures and returns the PMC IDs it handled. Only the batch IDs that match a handled PMC ID are recorded in the cache, so failed articles are retried on the next run. Each batch leads to the next until all are handled.
+    accDescr: The fetch module batches PMC IDs and checks the cache. A batch whose IDs are all cached is skipped. Otherwise the uncached IDs are handed to downloadFigures, which downloads each article's figures and returns the IDs it handled. Only the handled IDs are recorded in the cache, so failed articles are retried on the next run. Each batch leads to the next until all are handled.
 
     A[Batch PMC IDs] --> B[Check Cache]
     B --> C{All IDs Cached?}
     C -->|Yes| D[Skip Batch]
-    C -->|No| E[Fetch Article Details for Uncached IDs]
-    E --> F[Parse XML and Process Figures]
-    F --> G[Add Handled IDs to Cache]
+    C -->|No| E[Download Figures for Uncached IDs]
+    E --> G[Add Handled IDs to Cache]
     D --> I[Next Batch]
     G --> I
 ```
@@ -152,47 +160,33 @@ graph TD
 **Batch Processing Strategy:**
 
 - Processes PMC IDs in batches of 50
-- Implements caching to avoid redundant API calls
-- Caches only the IDs `parseFigures` reports as handled, so failed articles are retried on the next run
-- Handles network errors gracefully
+- Keeps one cache file per species, `build/output/cache/<species>.json`, so an article that matches several species is downloaded for each one
+- Skips cached articles before any request is made for them
+- Caches only the IDs `downloadFigures` reports as handled, so failed articles are retried on the next run
+- Saves the cache after each batch, to a temporary file that then replaces the species' cache file, so an interrupted write leaves the previous cache readable
 
-### 4. Parse Module (`src/processor/parseFigures.ts`)
+### 4. Figures Module (`src/processor/downloadFigures.ts`)
 
-Processes XML article data to extract PMC IDs and orchestrate image downloads, one article at a time:
+Downloads the figures of each article in a batch, one article at a time:
 
 ```mermaid
 graph LR
-    accTitle: Parse Module Article Processing
-    accDescr: The parse module awaits XML parsing, extracts each article's PMC ID, and calls downloadArticleImages. If that call resolves, including when no images are selected, or raises ArticleNotInDatasetError, parseFigures records the PMC ID as handled. Other failures are logged and omitted from the returned IDs.
+    accTitle: Figures Module Article Processing
+    accDescr: The figures module takes a batch of PMC IDs and handles one article at a time. It adds the PMC prefix to the ID to name the output folder and calls downloadArticleImages. If that call resolves, including when no images are selected, or raises ArticleNotInDatasetError, the module records the ID as handled. Other failures are logged and left out of the returned IDs.
 
-        A[XML Article Data] --> B[Parse XML Structure]
-        B --> C[Extract Article Metadata]
-        C --> D[Locate PMC ID]
-        D --> E[downloadArticleImages]
+        A[Batch of PMC IDs] --> B[Next Article]
+        B --> C[Add PMC Prefix for Output Folder]
+        C --> E[downloadArticleImages]
         E --> F{Outcome}
-        F -->|Images retrieved| G[Record PMC ID as Handled]
+        F -->|Images retrieved| G[Record ID as Handled]
         F -->|No images selected| G
         F -->|Not in PMC Article Datasets| G
         F -->|Other failure| H[Log Error and Leave Out]
-        G --> I[Return Handled PMC IDs]
+        G --> I[Return Handled IDs]
         H --> I
 ```
 
-**XML Structure Navigation (PMC ID extraction):**
-
-The parser locates the PMC identifier in the article front matter (see implementation: [`src/processor/parseFigures.ts`](../../src/processor/parseFigures.ts)).
-
-```xml
-<pmc-articleset>
-    <article>
-        <front>
-            <article-meta>
-                <article-id pub-id-type="pmcid">PMC123456</article-id>
-            </article-meta>
-        </front>
-    </article>
-</pmc-articleset>
-```
+The IDs are returned as they were given, so `fetchArticleDetails` can add them to the cache unchanged (see [`src/processor/downloadFigures.ts`](../../src/processor/downloadFigures.ts)).
 
 ### 5. Download Module (`src/processor/downloadArticleImages.ts`)
 
@@ -215,7 +209,7 @@ Console-level messages written by the implementation include `Fetching metadata 
 ```mermaid
 graph TD
     accTitle: Primary Data Pipeline
-    accDescr: The species list generates species queries that drive the PMC search and article-detail API calls. Responses are parsed from XML, the PMC ID is extracted, the article metadata is fetched from the PMC Cloud Service, and each selected image is downloaded and checked against its MD5 digest. The output directory is created on the first verified image and images are written to the file system. A progress cache records handled articles, and resume logic skips already-processed PMC IDs when fetching article details.
+    accDescr: The species list generates species queries that drive the PMC search API call, which returns PMC IDs. Cached PMC IDs are skipped. For each remaining article the metadata is fetched from the PMC Cloud Service, and each selected image is downloaded and checked against its MD5 digest. The output directory is created on the first verified image and images are written to the file system. A progress cache records handled articles, and resume logic uses it to skip already-processed PMC IDs.
 
     subgraph "Input Processing"
         A[Species List] --> B[Species Query Generation]
@@ -223,12 +217,11 @@ graph TD
 
     subgraph "API Interaction"
         B --> C[PMC Search API Call]
-        C --> D[Article Details API Call]
+        C --> D[PMC ID List]
     end
 
     subgraph "Content Processing"
-        D --> E[XML Parsing]
-        E --> F[PMC ID Extraction]
+        D --> F[Skip Cached PMC IDs]
         F --> G[Fetch Article Metadata from PMC Cloud Service]
         G --> H[Download Images and Verify MD5]
     end
@@ -241,7 +234,7 @@ graph TD
     subgraph "Caching & Resume"
         K[Progress Cache] --> L[Resume Logic]
         J --> K
-        L --> C
+        L --> F
     end
 ```
 
@@ -250,13 +243,13 @@ graph TD
 ```mermaid
 graph TD
     accTitle: Error Handling and Continuation Flow
-    accDescr: When an operation runs, the tool checks whether an error occurred. If not, processing continues. If an error occurs, the tool classifies where it happened. A species search error is logged with console.error and returns an empty array. An article batch fetch error is logged, nothing from the batch is cached, and processing continues with the next batch. When an article's images cannot be retrieved, the tool checks whether the article is missing from the PMC Article Datasets. If it is, the tool logs that with console.log and counts the article as handled so it is cached. Any other article error is logged with console.error, the article is left out of the cache, and processing continues with the next article. The tool does not retry or apply backoff within a run; uncached articles are retried on the next run.
+    accDescr: When an operation runs, the tool checks whether an error occurred. If not, processing continues. If an error occurs, the tool classifies where it happened. A failed species search request is sent again up to three times; if it still fails, the error is logged with console.error and the search returns an empty array. A batch error, such as a failed cache write, is logged, the cache file on disk stays as it was, and processing continues with the next batch. When an article's images cannot be retrieved, the tool checks whether the article is missing from the PMC Article Datasets. If it is, the tool logs that with console.log and counts the article as handled so it is cached. Any other article error is logged with console.error, the article is left out of the cache, and processing continues with the next article. Article and image requests are not retried within a run; uncached articles are retried on the next run.
 
     A[Operation Start] --> B{Error Occurred?}
     B -->|No| C[Continue Processing]
     B -->|Yes| D{Where did it occur?}
-    D -->|Species search| E[console.error and return empty array]
-    D -->|Article batch fetch| F[console.error, cache nothing, continue next batch]
+    D -->|Species search| E[Retry up to 3 times, then console.error and return empty array]
+    D -->|Batch or cache write| F[console.error, keep previous cache file, continue next batch]
     D -->|Article images| G{Article not in PMC Article Datasets?}
     G -->|Yes| H[console.log and count article as handled]
     G -->|No| I[console.error, leave article uncached, continue next article]
@@ -274,8 +267,8 @@ graph TD
 Each module has a single, well-defined responsibility:
 
 - **Search**: Publication discovery
-- **Fetch**: Data retrieval
-- **Parse**: Content extraction
+- **Fetch**: Batching and caching
+- **Figures**: Article-by-article processing
 - **Download**: File management
 
 ### 2. Rate Limiting Strategy
@@ -299,19 +292,19 @@ graph LR
 - Uses `throttled-queue` library for precise control
 - Configurable based on API key availability
 - Prevents API violations and ensures sustainable usage
-- Applies to ESearch and EFetch requests and to each article's metadata lookup on the PMC Cloud Service, where the bucket listing and the metadata request share one throttled call; image downloads do not go through the queue
+- Applies to ESearch requests and to each article's metadata lookup on the PMC Cloud Service, where the bucket listing and the metadata request share one throttled call; image downloads do not go through the queue
 
 ### 3. Caching and Resume Capability
 
 ```mermaid
 graph TB
     accTitle: Caching and Resume Capability
-    accDescr: At process start the tool checks for the cache file. If it exists, the cached PMC IDs are loaded; if not, an empty cache is initialized. New PMC IDs are filtered from the cache and processed, then only the IDs of handled articles are added to the cache, which is saved to disk. Articles that failed stay uncached and are retried on the next run.
+    accDescr: For each species the tool checks for that species' cache file. If it exists, the cached PMC IDs are loaded; if not, the cache starts from the IDs in the shared id.json whose folder exists for the species, or empty when there is no such file. New PMC IDs are filtered from the cache and processed, then only the IDs of handled articles are added to the cache, which is saved to disk. Articles that failed stay uncached and are retried on the next run.
 
-    A[Process Start] --> B[Check Cache File]
+    A[Species Start] --> B[Check Species Cache File]
     B --> C{Cache Exists?}
     C -->|Yes| D[Load Cached PMC IDs]
-    C -->|No| E[Initialize Empty Cache]
+    C -->|No| E[Start From Shared id.json or Empty]
     D --> F[Filter New PMC IDs]
     E --> F
     F --> G[Process New PMC IDs]
@@ -323,11 +316,11 @@ graph TB
 
 The system logs operation-level failures and continues processing subsequent species/articles:
 
-1. **Search failures**: `searchArticlesBySpecies` returns an empty list on request failures
-2. **Batch fetch failures**: `fetchArticleDetails` logs batch-level errors and continues with remaining batches
-3. **Article failures**: `parseFigures` logs article-level failures, leaves those articles out of the IDs it returns so they are not cached, and continues with remaining articles. An article that is not in the PMC Article Datasets is logged and counted as handled.
+1. **Search failures**: `searchArticlesBySpecies` retries a failed or timed-out request, or an error reported in an ESearch reply, up to 3 times, then logs it and returns an empty list
+2. **Batch failures**: `fetchArticleDetails` logs a failed cache write and continues with remaining batches
+3. **Article failures**: `downloadFigures` logs article-level failures, leaves those articles out of the IDs it returns so they are not cached, and continues with remaining articles. An article that is not in the PMC Article Datasets is logged and counted as handled.
 4. **Image failures**: `downloadArticleImages` logs each image that fails to download or verify, continues with the remaining images, and then throws so the article is retried on the next run
-5. **Filesystem setup**: the cache directory is created when the cache file is missing, and an article's output directory is created when its first verified image is written
+5. **Filesystem setup**: the cache directory is created when it is missing, and an article's output directory is created when its first verified image is written
 
 ## Performance Considerations
 

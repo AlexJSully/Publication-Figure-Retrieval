@@ -1,4 +1,5 @@
 import { throttledQueue } from "throttled-queue";
+import { ESEARCH_MAX_RETRIES } from "./constants";
 import speciesData from "./data/species.json";
 import { fetchArticleDetails } from "./processor/fetchArticleDetails";
 import { searchArticlesBySpecies } from "./processor/searchArticleBySpecies";
@@ -19,6 +20,7 @@ const callsPerSecond = ncbiApiKey ? 10 : 3;
 const throttle = throttledQueue({
 	maxPerInterval: callsPerSecond,
 	interval: 1000,
+	maxRetries: ESEARCH_MAX_RETRIES,
 });
 
 /** The list of species to search for. */
@@ -33,7 +35,7 @@ export async function main() {
 		if (pmids?.length > 0) {
 			await fetchArticleDetails(throttle, pmids, species);
 		} else {
-			console.log(`No articles found for the species: ${species}.`);
+			console.log(`No articles to process for the species: ${species}.`);
 		}
 	}
 }

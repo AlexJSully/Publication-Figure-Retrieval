@@ -15,7 +15,7 @@ export class ArticleNotInDatasetError extends Error {
 /**
  * Throws unless `pmcId` is a string of "PMC" followed by digits, or digits alone.
  *
- * PMC IDs come from fetched article XML and are put into request URLs and file paths.
+ * PMC IDs come from ESearch replies and are put into request URLs and file paths.
  *
  * @throws Error if the PMC ID does not match {@link PMC_ID_PATTERN}
  */
@@ -77,7 +77,7 @@ export async function fetchArticleMetadata(pmcId: string): Promise<ArticleMetada
 		}
 
 		const errorMessage = error instanceof Error ? error.message : String(error);
-		throw new Error(`Failed to fetch metadata for ${pmcIdWithPrefix}: ${errorMessage}`);
+		throw new Error(`Failed to fetch metadata for ${pmcIdWithPrefix}: ${errorMessage}`, { cause: error });
 	}
 }
 

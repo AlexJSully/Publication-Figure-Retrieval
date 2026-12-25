@@ -1,6 +1,5 @@
-/** Test fixtures standing in for NCBI responses: the PMC Cloud Service bucket and efetch article XML. */
+/** Test fixture standing in for the PMC Cloud Service bucket. */
 import crypto from "crypto";
-import xml2js from "xml2js";
 import { PMC_CLOUD_BASE_URL, PMC_CLOUD_BUCKET } from "../constants";
 
 /** One article version served by {@link fakePmcCloud}. */
@@ -108,13 +107,4 @@ function listingXml(articles: FakeArticle[], prefix: string, groupByVersion: boo
 	}
 
 	return `<ListBucketResult><Name>${PMC_CLOUD_BUCKET}</Name><Prefix>${prefix}</Prefix>${entries}</ListBucketResult>`;
-}
-
-/** Returns efetch-style article set XML holding one article per ID, each identified by an article-id of `idType`. */
-export function buildArticleSetXml(ids: string[], idType = "pmcid"): string {
-	const articles = ids.map((id) => ({
-		front: [{ "article-meta": [{ "article-id": [{ $: { "pub-id-type": idType }, _: id }] }] }],
-	}));
-
-	return new xml2js.Builder().buildObject({ "pmc-articleset": { article: articles } });
 }

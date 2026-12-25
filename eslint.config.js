@@ -1,5 +1,5 @@
-const globals = require("globals");
-const eslintPluginNode = require("eslint-plugin-node");
+const babelParser = require("@babel/eslint-parser");
+const js = require("@eslint/js");
 
 module.exports = [
 	{
@@ -12,20 +12,16 @@ module.exports = [
 			"coverage/**/*",
 		],
 	},
+	js.configs.recommended,
 	{
 		languageOptions: {
 			ecmaVersion: "latest",
-			globals: {
-				...globals.browser,
-			},
+			sourceType: "commonjs",
 			parserOptions: {
 				ecmaFeatures: {
 					modules: true,
 				},
 			},
-		},
-		plugins: {
-			node: eslintPluginNode,
 		},
 		rules: {
 			"class-methods-use-this": "off",
@@ -39,6 +35,22 @@ module.exports = [
 			"no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
 			radix: "off",
 			semi: ["error", "always"],
+		},
+	},
+	{
+		files: ["**/*.ts"],
+		languageOptions: {
+			parser: babelParser,
+			parserOptions: {
+				babelOptions: { parserOpts: { plugins: ["typescript"] } },
+				requireConfigFile: false,
+			},
+			sourceType: "module",
+		},
+		rules: {
+			// TypeScript checks both of these and also understands types, which these rules do not
+			"no-undef": "off",
+			"no-unused-vars": "off",
 		},
 	},
 ];
