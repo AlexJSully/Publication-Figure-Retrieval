@@ -1,7 +1,9 @@
-import path from "path";
 import type { ThrottleFunction } from "../types";
+import { getErrorMessage } from "../utils/getErrorMessage";
+import { articleOutputDir } from "../utils/outputPaths";
+import { withPmcPrefix } from "../utils/pmcId";
 import { downloadArticleImages } from "./downloadArticleImages";
-import { ArticleNotInDatasetError, withPmcPrefix } from "./fetchArticleMetadata";
+import { ArticleNotInDatasetError } from "./fetchArticleMetadata";
 
 /**
  * Downloads the figure images of each article from the PMC Cloud Service, one article at a time.
@@ -30,10 +32,8 @@ export async function downloadFigures(
 		const pmcId = withPmcPrefix(id);
 		console.log(`Processing article PMC ID: ${pmcId}`);
 
-		const outputDir = path.join(__dirname, "../output", species, pmcId);
-
 		try {
-			await downloadArticleImages(throttle, pmcId, outputDir);
+			await downloadArticleImages(throttle, pmcId, articleOutputDir(species, pmcId));
 			console.log(`Successfully processed article images for ${pmcId}`);
 			handledIds.push(id);
 		} catch (error: unknown) {
@@ -43,8 +43,10 @@ export async function downloadFigures(
 				continue;
 			}
 
-			const errorMessage = error instanceof Error ? error.message : String(error);
-			console.error(`Failed to download article images for ${pmcId}: ${errorMessage}`, { pmcId, species });
+			console.error(`Failed to download article images for ${pmcId}: ${getErrorMessage(error)}`, {
+				pmcId,
+				species,
+			});
 		}
 	}
 

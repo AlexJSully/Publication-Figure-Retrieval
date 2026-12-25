@@ -195,7 +195,7 @@ To start fresh, delete the cache directory:
 rm -r build/output/cache
 ```
 
-A species without its own cache file reads `build/output/cache/id.json`, a cache shared by all species, when that file exists. It keeps only the IDs whose figure folder exists for that species (see [`src/processor/fetchArticleDetails.ts`](../src/processor/fetchArticleDetails.ts)).
+A species without its own cache file reads `build/output/cache/id.json`, a cache shared by all species, when that file exists. It keeps only the IDs whose figure folder exists for that species (see [`src/processor/articleCache.ts`](../src/processor/articleCache.ts)).
 
 ## Performance Considerations
 

@@ -93,6 +93,38 @@ describe("searchArticlesBySpecies", () => {
 		expect(terms).toEqual(["Homo_sapiens[organism] AND (open_access[Filter] OR author_manuscript[Filter])"]);
 	});
 
+	describe("API key", () => {
+		const originalKey = process.env.NCBI_API_KEY;
+
+		afterEach(() => {
+			if (originalKey === undefined) {
+				delete process.env.NCBI_API_KEY;
+			} else {
+				process.env.NCBI_API_KEY = originalKey;
+			}
+		});
+
+		/** Returns the `api_key` parameter of the first search request, or null when it has none. */
+		async function requestedApiKey(): Promise<string | null> {
+			mockedAxios.get.mockResolvedValue({ data: { esearchresult: { idlist: [] } } });
+			await searchArticlesBySpecies(throttle, "Homo_sapiens");
+
+			return new URL(mockedAxios.get.mock.calls[0]?.[0] ?? "").searchParams.get("api_key");
+		}
+
+		it("is sent with the search when NCBI_API_KEY is set", async () => {
+			process.env.NCBI_API_KEY = "test-key";
+
+			await expect(requestedApiKey()).resolves.toBe("test-key");
+		});
+
+		it("is left out of the search when NCBI_API_KEY is not set", async () => {
+			delete process.env.NCBI_API_KEY;
+
+			await expect(requestedApiKey()).resolves.toBeNull();
+		});
+	});
+
 	it("sets a timeout so a stalled connection cannot hang the run", async () => {
 		mockedAxios.get.mockResolvedValue({ data: { esearchresult: { idlist: [] } } });
 

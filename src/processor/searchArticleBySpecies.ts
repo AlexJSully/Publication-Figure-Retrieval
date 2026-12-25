@@ -1,7 +1,14 @@
 import axios from "axios";
 import { RetryError } from "throttled-queue";
-import { ESEARCH_MAX_IDS, ESEARCH_RETRY_DELAY_MS, EUTILS_REQUEST_TIMEOUT_MS, MAX_PMC_UID } from "../constants";
+import {
+	ESEARCH_MAX_IDS,
+	ESEARCH_RETRY_DELAY_MS,
+	ESEARCH_URL,
+	EUTILS_REQUEST_TIMEOUT_MS,
+	MAX_PMC_UID,
+} from "../constants";
 import type { NCBISearchResponse, ThrottleFunction } from "../types";
+import { getErrorMessage } from "../utils/getErrorMessage";
 
 /** One ESearch reply: the IDs it lists, and how many articles match the query in total. */
 interface SearchResult {
@@ -52,8 +59,7 @@ export async function searchArticlesBySpecies(
 
 		return allIds;
 	} catch (error: unknown) {
-		const errorMessage = error instanceof Error ? error.message : String(error);
-		console.error("Error fetching articles:", errorMessage, { species });
+		console.error("Error fetching articles:", getErrorMessage(error), { species });
 
 		return [];
 	}
@@ -86,20 +92,13 @@ async function searchIdRange(throttle: ThrottleFunction, query: string, low: num
  * @throws Error if NCBI rejects the request as invalid
  */
 async function requestIds(throttle: ThrottleFunction, term: string): Promise<SearchResult> {
-	let url = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pmc&term=${encodeURIComponent(
-		term,
-	)}&retmode=json&retmax=${ESEARCH_MAX_IDS}`;
-
-	// Attach API key when provided.
-	if (process?.env?.NCBI_API_KEY) {
-		url += `&api_key=${process.env.NCBI_API_KEY}`;
-	}
+	const url = esearchUrl(term);
 
 	return await throttle(async () => {
 		try {
 			return await sendSearch(url);
 		} catch (error: unknown) {
-			const message = error instanceof Error ? error.message : String(error);
+			const message = getErrorMessage(error);
 			console.warn(`ESearch request failed: ${message}`);
 
 			if (isRejectedAsInvalid(error)) throw error;
@@ -107,6 +106,17 @@ async function requestIds(throttle: ThrottleFunction, term: string): Promise<Sea
 			throw new RetryError({ retryAfter: ESEARCH_RETRY_DELAY_MS, message });
 		}
 	});
+}
+
+/** Returns the ESearch URL for a query, carrying the API key when `NCBI_API_KEY` is set. */
+function esearchUrl(term: string): string {
+	const params = new URLSearchParams({ db: "pmc", term, retmode: "json", retmax: String(ESEARCH_MAX_IDS) });
+
+	if (process.env.NCBI_API_KEY) {
+		params.set("api_key", process.env.NCBI_API_KEY);
+	}
+
+	return `${ESEARCH_URL}?${params}`;
 }
 
 /** Returns whether NCBI rejected the request itself, with an HTTP 4xx status other than 429 (too many requests). */

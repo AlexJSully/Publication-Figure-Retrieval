@@ -31,7 +31,7 @@ describe("downloadFigures", () => {
 		"saves the images of $id under its PMC-prefixed ID and reports the ID as given",
 		async ({ id }) => {
 			mockedAxios.get.mockImplementation(
-				fakePmcCloud([{ pmcid: "PMC123456", version: 1, files: { "gr1.jpg": "image" } }]) as typeof axios.get,
+				fakePmcCloud([{ pmcid: "PMC123456", version: 1, files: { "gr1.jpg": "image" } }]),
 			);
 
 			await expect(downloadFigures(throttle, [id], species)).resolves.toEqual([id]);
@@ -49,7 +49,7 @@ describe("downloadFigures", () => {
 					{ pmcid: "PMC123456", version: 1 },
 				],
 				[failingMetadataUrl],
-			) as typeof axios.get,
+			),
 		);
 
 		const handled = await downloadFigures(throttle, ["777", "404", "123456"], species);
@@ -62,7 +62,7 @@ describe("downloadFigures", () => {
 	});
 
 	it("skips an invalid ID without a request and still processes the rest", async () => {
-		mockedAxios.get.mockImplementation(fakePmcCloud([{ pmcid: "PMC123456", version: 1 }]) as typeof axios.get);
+		mockedAxios.get.mockImplementation(fakePmcCloud([{ pmcid: "PMC123456", version: 1 }]));
 
 		await expect(downloadFigures(throttle, ["../1", "123456"], species)).resolves.toEqual(["123456"]);
 

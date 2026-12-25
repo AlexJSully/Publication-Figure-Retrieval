@@ -16,7 +16,7 @@ describe("downloadArticleImages", () => {
 	let root: string;
 
 	function serve(articles: FakeArticle[], failingUrls: string[] = []) {
-		mockedAxios.get.mockImplementation(fakePmcCloud(articles, failingUrls) as typeof axios.get);
+		mockedAxios.get.mockImplementation(fakePmcCloud(articles, failingUrls));
 	}
 
 	function requestedUrls(): string[] {

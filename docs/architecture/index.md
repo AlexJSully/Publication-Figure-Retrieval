@@ -128,7 +128,8 @@ sequenceDiagram
 ```typescript
 // Query construction with the open_access and author_manuscript filters.
 const query = `${species}[organism] AND (open_access[Filter] OR author_manuscript[Filter])`;
-const url = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pmc&term=${encodeURIComponent(query)}&retmode=json&retmax=9999`;
+const params = new URLSearchParams({ db: "pmc", term: query, retmode: "json", retmax: "9999" });
+const url = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?${params}`;
 ```
 
 **Searches above 9,999 matches:**
@@ -163,7 +164,7 @@ graph TD
 - Keeps one cache file per species, `build/output/cache/<species>.json`, so an article that matches several species is downloaded for each one
 - Skips cached articles before any request is made for them
 - Caches only the IDs `downloadFigures` reports as handled, so failed articles are retried on the next run
-- Saves the cache after each batch, to a temporary file that then replaces the species' cache file, so an interrupted write leaves the previous cache readable
+- Saves the cache after each batch, to a temporary file that then replaces the species' cache file, so an interrupted write leaves the previous cache readable (see [`src/processor/articleCache.ts`](../../src/processor/articleCache.ts))
 
 ### 4. Figures Module (`src/processor/downloadFigures.ts`)
 
@@ -196,7 +197,7 @@ Key implementation behaviours (implementation proof):
 
 - Rejects a PMC ID that is not `PMC` followed by digits, or digits alone, before using it in a file path (see [`src/processor/downloadArticleImages.ts`](../../src/processor/downloadArticleImages.ts)).
 - Fetches the metadata of the highest-numbered article version through the throttle: the bucket is listed under the `<PMCID>.` prefix and `metadata/<PMCID>.<version>.json` is read. An article with no version raises `ArticleNotInDatasetError` (see [`src/processor/fetchArticleMetadata.ts`](../../src/processor/fetchArticleMetadata.ts)).
-- Selects image media URLs under the article version's own `<PMCID>.<version>/` prefix and keeps one file per figure basename using the `IMAGE_EXTENSIONS` priority map (see [`src/constants.ts`](../../src/constants.ts)).
+- Selects image media URLs under the article version's own `<PMCID>.<version>/` prefix and keeps one file per figure basename using the `IMAGE_EXTENSIONS` priority map (see [`src/processor/selectImages.ts`](../../src/processor/selectImages.ts) and [`src/constants.ts`](../../src/constants.ts)).
 - Downloads each selected image one at a time, outside the throttle, and checks it against the MD5 digest in the media URL's `md5` query parameter. Only verified images are written, and the output directory is created when the first one is written (see [`src/processor/downloadArticleImages.ts`](../../src/processor/downloadArticleImages.ts)).
 - Throws `<n> of <m> images failed for <PMCID>` if any image fails to download or verify; images already verified stay on disk.
 
