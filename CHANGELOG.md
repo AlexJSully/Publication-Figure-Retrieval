@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/) and this p
 
 To see tags and releases, please go to [Tags](https://github.com/AlexJSully/Publication-Figure-Retrieval/tags) on [GitHub](https://github.com/AlexJSully/Publication-Figure-Retrieval).
 
+## [3.1.1] - 2026-12-25
+
+Optimization:
+
+- Reduced peak memory use by about 70% (measured in a simulated run of 500 articles) and the amount of data downloaded, by no longer fetching the full text of each article
+
+Bug fix:
+
+- Fixed searches stopping at 9,999 articles per species; every matching article is now retrieved, so a full run takes longer and needs more disk space
+- Fixed articles that match several species being saved only under the first one; each species now has its own progress file in `build/output/cache/`, and existing downloads are kept
+- Fixed images ending in `.tif` being skipped; to get them for articles you already downloaded, delete `build/output/cache/` and run the tool again, which downloads every article again
+- Fixed the `NCBI_API_KEY` in the `.env` file being ignored
+- Fixed a species being skipped after a single failed search; failed searches are now retried up to 3 times
+- Fixed saved progress becoming unreadable if the tool was stopped while writing it
+
+Security:
+
+- Addressed CVE-2026-111755, CVE-2026-111756, CVE-2026-116689, CVE-2026-139876 and CVE-2026-144616 by updating `axios` and `follow-redirects`
+
+Dependencies:
+
+- Raised the minimum Node.js version from 24 to 26
+- Upgraded TypeScript to v7
+- Updated all other dependencies
+
 ## [3.1.0] - 2026-10-09
 
 Feature:
