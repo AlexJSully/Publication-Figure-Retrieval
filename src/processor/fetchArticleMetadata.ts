@@ -77,7 +77,7 @@ export async function fetchArticleMetadata(pmcId: string): Promise<ArticleMetada
 		}
 
 		const errorMessage = error instanceof Error ? error.message : String(error);
-		throw new Error(`Failed to fetch metadata for ${pmcIdWithPrefix}: ${errorMessage}`);
+		throw new Error(`Failed to fetch metadata for ${pmcIdWithPrefix}: ${errorMessage}`, { cause: error });
 	}
 }
 

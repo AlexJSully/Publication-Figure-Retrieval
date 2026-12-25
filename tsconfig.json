@@ -3,10 +3,10 @@
 		/* Visit https://aka.ms/tsconfig to read more about this file */
 
 		/* Language and Environment */
-		"target": "es2016" /* Set the JavaScript language version for emitted JavaScript and include compatible library declarations. */,
+		"target": "es2025" /* Set the JavaScript language version for emitted JavaScript and include compatible library declarations. */,
 
 		/* Modules */
-		"module": "commonjs" /* Specify what module code is generated. */,
+		"module": "nodenext" /* Generate modules and resolve imports the way Node.js does. */,
 		"resolveJsonModule": true /* Allow importing .json files */,
 		// "baseUrl": "./" /* Base directory to resolve non-relative module names */,
 		// "paths": {
@@ -26,6 +26,9 @@
 
 		/* Type Checking */
 		"strict": true /* Enable all strict type-checking options. */,
+		"noUncheckedIndexedAccess": true /* Add 'undefined' to a type when accessed using an index. */,
+		"noUnusedLocals": true /* Report an error when a local variable is not read. */,
+		"noUnusedParameters": true /* Report an error when a function parameter is not read. */,
 
 		/* Completeness */
 		"skipLibCheck": true /* Skip type checking all .d.ts files. */,
@@ -33,6 +36,5 @@
 		/* Types */
 		"types": ["node", "jest"] /* Specify type declaration files to be included in the compilation. */
 	},
-	"include": ["src/**/*"],
-	"exclude": ["src/**/*.test.ts", "src/__fixtures__"]
+	"include": ["src/**/*"]
 }

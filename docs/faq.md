@@ -24,7 +24,7 @@ The project is open-source; consult the repository [`package.json`](../package.j
 
 **A:**
 
-- Node.js 24 or higher
+- Node.js 26 or higher
 - 2GB available disk space (recommended)
 - Stable internet connection
 
@@ -80,25 +80,27 @@ npm run start
 
 ### Q: How do I limit the number of articles searched?
 
-**A:** Currently, the tool searches all available articles. You can modify the search parameters in `src/processor/searchArticleBySpecies.ts`:
+**A:** Currently, the tool searches all available articles. You can limit the IDs passed on in [`src/index.ts`](../src/index.ts):
 
 ```typescript
-// Modify the retmax parameter
-const searchUrl = `${BASE_URL}/esearch.fcgi?db=pmc&term=${encodedTerm}&retmode=json&retmax=100`;
+// Process only the first 100 articles of each species
+await fetchArticleDetails(throttle, pmids.slice(0, 100), species);
 ```
+
+Lowering `retmax` does not limit the search: when a reply lists fewer IDs than the query matches, the tool searches again over PMC ID ranges until it has them all.
 
 For available esearch parameters, refer to the [NCBI E-utilities documentation](https://www.ncbi.nlm.nih.gov/books/NBK25501/).
 
-For the example above:
+The search in [`src/processor/searchArticleBySpecies.ts`](../src/processor/searchArticleBySpecies.ts) sets:
 
 - `db`: The database to search (e.g., `pmc`)
 - `term`: The search term (the code uses `<species>[organism] AND (open_access[Filter] OR author_manuscript[Filter])`)
 - `retmode`: The return mode (e.g., `json`)
-- `retmax`: The maximum number of results to return
+- `retmax`: The maximum number of IDs in one reply; the tool requests 9,999, the most NCBI returns
 
 ### Q: Where are the downloaded figures saved?
 
-**A:** At runtime the tool writes downloaded images to the `build/output/` directory (when running the compiled JavaScript). The layout is organized by species and PMC ID, and an article's folder is created only when its first verified image is written; the download and write behaviour are implemented in [`src/processor/parseFigures.ts`](../src/processor/parseFigures.ts) and [`src/processor/downloadArticleImages.ts`](../src/processor/downloadArticleImages.ts). Example:
+**A:** At runtime the tool writes downloaded images to the `build/output/` directory (when running the compiled JavaScript). The layout is organized by species and PMC ID, and an article's folder is created only when its first verified image is written; the download and write behaviour are implemented in [`src/processor/downloadFigures.ts`](../src/processor/downloadFigures.ts) and [`src/processor/downloadArticleImages.ts`](../src/processor/downloadArticleImages.ts). Example:
 
 ```text
 build/output/
@@ -143,7 +145,7 @@ const throttle = throttledQueue({ maxPerInterval: 2, interval: 2000 }); // Slowe
 
 4. **Note**: Failed requests are logged and skipped; the tool continues with the next item rather than retrying within the same run. Articles that failed are not added to the cache, so the next `npm run start` retries them.
 
-Image downloads from the PMC Cloud Service do not go through the throttle; only the ESearch and EFetch requests and each article's metadata lookup do.
+Image downloads from the PMC Cloud Service do not go through the throttle; only the ESearch requests and each article's metadata lookup do.
 
 ### Q: No figures are being downloaded. Why?
 
@@ -206,8 +208,10 @@ npm run test:watch
 npm run test:coverage
 
 # Run specific test file
-npm test -- searchArticleBySpecies.test.ts
+npm test -- searchArticleBySpecies
 ```
+
+The tests are compiled to `build/tests/` before they run, so they do not touch the figures and cache in `build/output/`.
 
 ### Q: How do I debug the application?
 
@@ -231,7 +235,6 @@ console.log("Debug info:", variable);
 
 - **PMC (PubMed Central)**: For searching open-access articles and author manuscripts
 - **ESearch**: For article search functionality
-- **EFetch**: For retrieving article details
 - **PMC Cloud Service**: The public S3 bucket `pmc-oa-opendata`, for article metadata and figure images from the PMC Article Datasets (see the [PMC Cloud Service documentation](https://pmc.ncbi.nlm.nih.gov/tools/pmcaws/))
 
 ### Q: What metadata is collected?

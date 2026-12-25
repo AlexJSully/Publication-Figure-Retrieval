@@ -7,11 +7,15 @@ export type ThrottleFunction = <T>(fn: () => Promise<T>) => Promise<T>;
 /** NCBI E-utilities API response for article search. */
 export interface NCBISearchResponse {
 	data: {
-		esearchresult: {
-			idlist: string[];
+		/** Absent when the reply is not valid JSON. */
+		esearchresult?: {
+			/** Absent when the search failed. */
+			idlist?: string[];
 			count?: string;
 			retmax?: string;
 			retstart?: string;
+			/** Reason the search failed. */
+			ERROR?: string;
 		};
 	};
 }
@@ -67,13 +71,6 @@ export interface PMCArticle {
 	front: XMLFront[];
 	body?: XMLBody[];
 	back?: unknown[];
-}
-
-/** Root structure of parsed PMC article set XML. */
-export interface PMCArticleSet {
-	"pmc-articleset": {
-		article: PMCArticle[];
-	};
 }
 
 /** Metadata JSON for one article version in the PMC Cloud Service. */

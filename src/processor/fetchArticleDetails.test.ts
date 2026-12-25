@@ -1,7 +1,7 @@
 import axios from "axios";
 import fs from "fs";
 import path from "path";
-import { type FakeArticle, buildArticleSetXml, fakePmcCloud } from "../__fixtures__/pmcCloud";
+import { type FakeArticle, fakePmcCloud } from "../__fixtures__/pmcCloud";
 import { PMC_CLOUD_BASE_URL } from "../constants";
 import { fetchArticleDetails } from "./fetchArticleDetails";
 
@@ -9,7 +9,6 @@ jest.mock("axios");
 
 const mockedAxios = axios as jest.Mocked<typeof axios>;
 const cachedIDsFilePath = path.resolve(__dirname, "../output/cache/id.json");
-const efetchUrl = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi";
 
 describe("fetchArticleDetails", () => {
 	const throttle = async <T>(fn: () => Promise<T>) => fn();
@@ -17,23 +16,16 @@ describe("fetchArticleDetails", () => {
 	let logSpy: jest.SpyInstance;
 	let errorSpy: jest.SpyInstance;
 
-	/** Serves efetch XML for the requested IDs, and the given articles from the fake PMC Cloud Service. */
 	function serve(articles: FakeArticle[], failingUrls: string[] = []) {
-		const bucket = fakePmcCloud(articles, failingUrls);
-
-		mockedAxios.get.mockImplementation((async (url: string, config?: { params?: Record<string, unknown> }) => {
-			if (url.startsWith(efetchUrl)) {
-				const ids = new URL(url).searchParams.get("id")?.split(",") ?? [];
-
-				return { data: buildArticleSetXml(ids.map((id) => `PMC${id}`)) };
-			}
-
-			return bucket(url, config);
-		}) as typeof axios.get);
+		mockedAxios.get.mockImplementation(fakePmcCloud(articles, failingUrls) as typeof axios.get);
 	}
 
-	function efetchCalls(): number {
-		return mockedAxios.get.mock.calls.filter(([url]) => url.startsWith(efetchUrl)).length;
+	/** Returns the PMC IDs whose versions were looked up, in order. */
+	function requestedIds(): string[] {
+		return mockedAxios.get.mock.calls
+			.map(([, config]) => (config?.params as { prefix?: string } | undefined)?.prefix)
+			.filter((prefix) => prefix !== undefined)
+			.map((prefix) => prefix.replace(/^PMC|\.$/g, ""));
 	}
 
 	function readCache(): string[] {
@@ -59,19 +51,18 @@ describe("fetchArticleDetails", () => {
 
 		await fetchArticleDetails(throttle, ["123456", "654321"], species);
 
-		expect(efetchCalls()).toBe(1);
 		expect(readCache()).toEqual(["123456", "654321"]);
 	});
 
-	it("caches an article whose XML identifies it by digits only", async () => {
-		mockedAxios.get.mockImplementation((async (url: string, config?: { params?: Record<string, unknown> }) =>
-			url.startsWith(efetchUrl)
-				? { data: buildArticleSetXml(["123456"], "pmc") }
-				: fakePmcCloud([{ pmcid: "PMC123456", version: 1 }])(url, config)) as typeof axios.get);
+	it("requests only the PMC Cloud Service, never the article text", async () => {
+		serve([{ pmcid: "PMC123456", version: 1 }]);
 
 		await fetchArticleDetails(throttle, ["123456"], species);
 
-		expect(readCache()).toEqual(["123456"]);
+		expect(mockedAxios.get.mock.calls.map(([url]) => url)).toEqual([
+			PMC_CLOUD_BASE_URL,
+			`${PMC_CLOUD_BASE_URL}/metadata/PMC123456.1.json`,
+		]);
 	});
 
 	it("does not cache an article whose retrieval failed, so the next run retries it", async () => {
@@ -88,17 +79,42 @@ describe("fetchArticleDetails", () => {
 		expect(readCache()).toEqual(["123456"]);
 	});
 
-	it("logs the error and caches nothing when the efetch request fails", async () => {
-		mockedAxios.get.mockRejectedValue(new Error("Network error"));
+	it("saves the cache after each batch of 50, so an interrupted run resumes from the last one", async () => {
+		const ids = Array.from({ length: 51 }, (_, index) => String(1000 + index));
+		const bucket = fakePmcCloud([]);
+		let cacheAtSecondBatch: string[] = [];
+		mockedAxios.get.mockImplementation((async (url: string, config?: { params?: Record<string, unknown> }) => {
+			if (config?.params?.prefix === `PMC${ids[50]}.`) {
+				cacheAtSecondBatch = readCache();
+			}
+
+			return bucket(url, config);
+		}) as typeof axios.get);
+
+		await fetchArticleDetails(throttle, ids, species);
+
+		expect(cacheAtSecondBatch).toEqual(ids.slice(0, 50));
+		expect(readCache()).toEqual(ids);
+	});
+
+	it("keeps the previous cache when writing the new one fails part-way", async () => {
+		fs.writeFileSync(cachedIDsFilePath, JSON.stringify(["111111"]));
+		serve([]);
+		const writeFile = fs.writeFileSync;
+		// A full disk is an input/output failure the test cannot cause for real
+		jest.spyOn(fs, "writeFileSync").mockImplementation((file, data) => {
+			writeFile(file, String(data).slice(0, 5));
+			throw new Error("ENOSPC: no space left on device, write");
+		});
 
 		await fetchArticleDetails(throttle, ["123456"], species);
 
+		expect(readCache()).toEqual(["111111"]);
 		expect(errorSpy).toHaveBeenCalledWith(
 			"Error fetching article details:",
-			"Network error",
+			"ENOSPC: no space left on device, write",
 			expect.objectContaining({ species }),
 		);
-		expect(readCache()).toEqual([]);
 	});
 
 	it("skips a batch whose IDs are all cached", async () => {
@@ -107,7 +123,7 @@ describe("fetchArticleDetails", () => {
 
 		await fetchArticleDetails(throttle, ["123456", "654321"], species);
 
-		expect(efetchCalls()).toBe(0);
+		expect(mockedAxios.get).not.toHaveBeenCalled();
 		expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("All IDs"));
 	});
 
@@ -117,8 +133,7 @@ describe("fetchArticleDetails", () => {
 
 		await fetchArticleDetails(throttle, ["123456", "654321"], species);
 
-		const efetchIds = new URL(mockedAxios.get.mock.calls[0][0]).searchParams.get("id");
-		expect(efetchIds).toBe("654321");
+		expect(requestedIds()).toEqual(["654321"]);
 		expect(readCache()).toEqual(["123456", "654321"]);
 	});
 

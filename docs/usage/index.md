@@ -8,7 +8,7 @@ This guide provides step-by-step instructions for using the Publication Figure R
 
 Before you begin, ensure your system meets the following requirements:
 
-- **Node.js**: Version 24 or higher
+- **Node.js**: Version 26 or higher
 - **RAM**: Minimum 4GB available
 - **Internet**: Stable connection with 7+ Mbps download speed
 
@@ -57,7 +57,7 @@ The tool will:
 1. **Load species configuration** from [`src/data/species.json`](../../src/data/species.json)
 2. **Initialize rate limiting** (3 requests/second without API key)
 3. **Process each species** sequentially
-4. **Download article images** from the PMC Cloud Service into `build/output/[species]/[pmcid]/`, writing only images that match the MD5 digest in the article metadata (see [`src/processor/parseFigures.ts`](../../src/processor/parseFigures.ts) and [`src/processor/downloadArticleImages.ts`](../../src/processor/downloadArticleImages.ts))
+4. **Download article images** from the PMC Cloud Service into `build/output/[species]/[pmcid]/`, writing only images that match the MD5 digest in the article metadata (see [`src/processor/downloadFigures.ts`](../../src/processor/downloadFigures.ts) and [`src/processor/downloadArticleImages.ts`](../../src/processor/downloadArticleImages.ts))
 5. **Cache progress** for resume capability, recording only articles that were handled so failed articles are retried on the next run
 
 ### Example Output
@@ -83,6 +83,8 @@ Create a `.env` file in the project root:
 # Optional: NCBI API key for faster processing
 NCBI_API_KEY=your_api_key_here
 ```
+
+`npm run start` loads this file when it exists. A variable already set in the shell takes precedence.
 
 ### API Key Configuration
 
@@ -261,13 +263,7 @@ echo "Batch processing complete!"
 
 ### Memory Management
 
-```bash
-# Monitor memory usage during processing
-# Large species lists may require memory monitoring
-
-# For very large datasets, process in smaller batches
-node --max-old-space-size=8192 build/index.js
-```
+Images are downloaded one at a time, so memory use does not grow with the number of figures. The PMC IDs of the current species and of every cached article are held in memory.
 
 ### Storage Considerations
 

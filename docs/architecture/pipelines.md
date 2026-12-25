@@ -9,7 +9,7 @@ This document provides detailed workflow diagrams and explanations of the data p
 ```mermaid
 graph TD
     accTitle: Main Processing Pipeline
-    accDescr: The application starts, loads environment variables, configures API rate limiting, loads the species configuration, and initializes the throttled queue. It then loops over species, searching PMC for articles. If no articles are found it logs that and moves on; otherwise it fetches article details, parses the XML, fetches each article's metadata from the PMC Cloud Service, downloads and verifies the article's images, and adds the handled articles to the progress cache. The loop continues until no species remain.
+    accDescr: The application starts, loads environment variables, configures API rate limiting, loads the species configuration, and initializes the throttled queue. It then loops over species, searching PMC for articles. If no articles are found it logs that and moves on; otherwise it skips the articles already in the cache, fetches each remaining article's metadata from the PMC Cloud Service, downloads and verifies the article's images, and adds the handled articles to the progress cache. The loop continues until no species remain.
 
     A[Application Start] --> B[Load Environment Variables]
     B --> C[Configure API Rate Limiting]
@@ -25,9 +25,8 @@ graph TD
     I -->|Yes| K[Process Article Batch]
 
     J --> L{More Species?}
-    K --> M[Fetch Article Details]
-    M --> N[Parse XML Content]
-    N --> O[Fetch Article Metadata from PMC Cloud Service]
+    K --> M[Skip Cached Articles]
+    M --> O[Fetch Article Metadata from PMC Cloud Service]
     O --> P[Download and Verify Article Images]
     P --> Q[Add Handled Articles to Progress Cache]
     Q --> L
@@ -43,7 +42,7 @@ graph TD
 ```mermaid
 sequenceDiagram
     accTitle: Species Search Pipeline
-    accDescr: The main loop calls the search module with a species name. The module constructs a query of the form species[organism] AND (open_access[Filter] OR author_manuscript[Filter]) and sends a GET request to the NCBI esearch endpoint for the PMC database. The API returns a JSON response whose esearchresult.idlist holds the PMC IDs, which the module returns to the main loop. When no results are found it returns an empty array and the main loop logs that no articles were found.
+    accDescr: The main loop calls the search module with a species name. The module constructs a query of the form species[organism] AND (open_access[Filter] OR author_manuscript[Filter]) and sends a GET request to the NCBI esearch endpoint for the PMC database. The API returns a JSON response whose esearchresult.idlist holds up to 9,999 PMC IDs and whose count is the total number of matches. If the count is higher than the number of IDs listed, the module repeats the search over PMC ID ranges, halving a range until its matches fit in one reply, and joins the results. It returns the PMC IDs to the main loop. When no results are found it returns an empty array and the main loop logs that no articles were found.
 
     participant M as Main Loop
     participant S as Search Module
@@ -56,8 +55,16 @@ sequenceDiagram
     Note over API: db=pmc&term=species&retmode=json
 
     API-->>S: JSON Response
-    Note over API: { esearchresult: { idlist: [...] } }
-    S->>S: Extract PMC ID List
+    Note over API: { esearchresult: { count, idlist: [...] } }
+
+    opt count is higher than the IDs listed
+        loop Halve the PMC ID range until each half fits in one reply
+            S->>API: GET esearch.fcgi with AND low:high[uid]
+            API-->>S: JSON Response
+        end
+        S->>S: Join IDs, newest range first
+    end
+
     S-->>M: Return PMC IDs Array
 
     alt No Results Found
@@ -66,49 +73,41 @@ sequenceDiagram
     end
 ```
 
-### Step 2: Article Detail Fetching Pipeline
+### Step 2: Batching and Cache Pipeline
 
 ```mermaid
 graph TD
-    accTitle: Article Detail Fetching Pipeline
-    accDescr: The PMC IDs array is filtered against cached IDs loaded from disk. If a batch has no new IDs it is skipped as already cached. Otherwise the tool builds a batch of 50, constructs the efetch URL, makes a throttled API call, receives the XML response, passes it to the parse module, and adds to the cache only the IDs of the articles the parse module reports as handled, so failed articles are retried on the next run. Processing continues until all batches are handled.
+    accTitle: Batching and Cache Pipeline
+    accDescr: The tool loads the cached IDs from disk and takes the PMC IDs in batches of 50. It filters out the cached IDs of each batch. If the batch has no new IDs it is skipped as already cached. Otherwise the new IDs are passed to downloadFigures, and only the IDs it reports as handled are added to the cache, so failed articles are retried on the next run. The cache is saved after each batch by writing a temporary file that replaces the cache file. Processing continues until all batches are handled.
 
-    A[PMC IDs Array] --> B[Check Cached IDs]
-    B --> C[Load Existing Cache]
+    A[PMC IDs Array] --> B[Load Existing Cache]
+    B --> C[Take Next Batch of 50]
     C --> D[Filter Uncached IDs]
     D --> E{Any New IDs?}
 
     E -->|No| F[Skip Batch - All Cached]
-    E -->|Yes| G[Create Batch of 50]
+    E -->|Yes| G[Pass New IDs to downloadFigures]
 
-    G --> H[Construct E-fetch URL]
-    H --> I[Make Throttled API Call]
-    I --> J[Receive XML Response]
-    J --> K[Pass to Parse Module]
-    K --> L[Add Handled IDs to Cache]
-    L --> M{More Batches?}
+    G --> H[Add Handled IDs to Cache]
+    H --> I[Write Temporary File]
+    I --> J[Replace Cache File]
+    J --> M{More Batches?}
+    F --> M
 
-    M -->|Yes| G
+    M -->|Yes| C
     M -->|No| N[Batch Processing Complete]
-    F --> N
 ```
 
-### Step 3: XML Parsing and Image Download
+### Step 3: Article Metadata and Image Download
 
 ```mermaid
 graph LR
-    accTitle: XML Parsing and Image Download
-    accDescr: Raw XML data is parsed by xml2js into a JavaScript object, and parsing is awaited. The tool extracts the article array and handles one article at a time, getting its PMC ID. It lists the PMC Cloud Service bucket under the PMC ID prefix, picks the highest-numbered article version, and fetches that version's metadata JSON. From the metadata media URLs it selects the images under the version's own prefix, keeping the highest-priority extension per figure. It downloads each image, verifies its MD5 digest, creates the output directory on the first verified image, and writes the verified images. If no images are selected, the download call completes with an empty list; parseFigures reports that PMC ID as handled, as it does after a successful download.
-
-    subgraph "XML Processing"
-        A[Raw XML Data] --> B[xml2js Parser]
-        B --> C[JavaScript Object]
-    end
+    accTitle: Article Metadata and Image Download
+    accDescr: The tool handles the PMC IDs of a batch one article at a time. It lists the PMC Cloud Service bucket under the PMC ID prefix, picks the highest-numbered article version, and fetches that version's metadata JSON. From the metadata media URLs it selects the images under the version's own prefix, keeping the highest-priority extension per figure. It downloads each image, verifies its MD5 digest, creates the output directory on the first verified image, and writes the verified images. If no images are selected, the download call completes with an empty list; downloadFigures reports that PMC ID as handled, as it does after a successful download.
 
     subgraph "Article Processing"
-        C --> D[Extract Article Array]
-        D --> E[For Each Article]
-        E --> F[Get PMC ID]
+        A[Batch of PMC IDs] --> E[For Each Article]
+        E --> F[Add PMC Prefix to ID]
     end
 
     subgraph "PMC Cloud Service Metadata"
@@ -201,7 +200,7 @@ graph TD
 ```mermaid
 graph TD
     accTitle: Error Recovery Workflow
-    accDescr: When an operation runs and an error occurs, the tool identifies where it happened and logs it with console.error or console.log, then continues with the next item. A species search error returns an empty array. A batch fetch error caches nothing from the batch and continues with the next batch. An image that fails to download or verify is logged and the remaining images of the article are still downloaded. An article error is logged and the article is left uncached before the next article, except an article that is not in the PMC Article Datasets, which is logged and cached as handled. The cache directory is created when the cache file is missing, and an article's output directory is created when its first verified image is written. The tool does not back off or retry within a run; uncached articles are retried on the next run.
+    accDescr: When an operation runs and an error occurs, the tool identifies where it happened and logs it with console.error or console.log, then continues with the next item. A species search error returns an empty array. A batch error, such as a failed cache write, leaves the cache file on disk as it was and continues with the next batch. An image that fails to download or verify is logged and the remaining images of the article are still downloaded. An article error is logged and the article is left uncached before the next article, except an article that is not in the PMC Article Datasets, which is logged and cached as handled. The cache directory is created when the cache file is missing, and an article's output directory is created when its first verified image is written. The tool does not back off or retry within a run; uncached articles are retried on the next run.
 
     A[Operation Start] --> B[Execute Operation]
     B --> C{Error Occurred?}
@@ -210,7 +209,7 @@ graph TD
     C -->|Yes| E[Identify Where It Occurred]
 
     E --> F[Species search: log and return empty array]
-    E --> G[Article batch fetch: log, cache nothing, continue next batch]
+    E --> G[Batch or cache write: log, keep previous cache file, continue next batch]
     E --> R[Image: log and continue next image]
     E --> H[Article: log, leave uncached, continue next article]
     E --> S[Article not in PMC Article Datasets: log and cache as handled]
@@ -232,7 +231,7 @@ graph TD
 ```mermaid
 sequenceDiagram
     accTitle: Cache Read and Write Workflow
-    accDescr: The application initializes the cache, and the cache manager checks whether cache/id.json exists. If it exists, its contents are read and parsed into an array; if not, the cache directory is created and an empty array is initialized. For each batch the application filters cached IDs and processes the uncached IDs. The processing module returns the PMC IDs of the articles it handled, and the application asks the cache manager to add only the batch IDs that match them, which writes the updated cache to the file system. Failed articles stay uncached and are retried on the next run.
+    accDescr: The application initializes the cache, and the cache manager checks whether cache/id.json exists. If it exists, its contents are read and parsed into a set of IDs; if not, the cache directory is created and an empty set is initialized. For each batch the application filters cached IDs and processes the uncached IDs. The processing module returns the IDs of the articles it handled, and the application asks the cache manager to add them. The cache manager writes the updated cache to a temporary file and then renames it over cache/id.json, so an interrupted write leaves the previous cache readable. Failed articles stay uncached and are retried on the next run.
 
     participant App as Application
     participant CM as Cache Manager
@@ -244,10 +243,10 @@ sequenceDiagram
 
     alt Cache File Exists
         FS-->>CM: Return file contents
-        CM->>CM: Parse JSON to Array
+        CM->>CM: Parse JSON to Set
     else Cache File Missing
         CM->>FS: Create cache directory
-        CM->>CM: Initialize empty array
+        CM->>CM: Initialize empty set
     end
 
     CM-->>App: Return cached IDs
@@ -258,13 +257,14 @@ sequenceDiagram
         App->>Proc: Process uncached IDs
         Proc-->>App: Return handled PMC IDs
         App->>CM: Add handled IDs to cache
-        CM->>FS: Write updated cache
+        CM->>FS: Write updated cache to id.json.tmp
+        CM->>FS: Rename id.json.tmp to id.json
     end
 ```
 
 ### Cache Structure
 
-The cache stores each ID exactly as it was passed to `fetchArticleDetails`, which for the main pipeline is the ESearch `idlist` value. The `PMC`-prefixed form of each ID is used only to match it against the PMC IDs `parseFigures` returns.
+The cache stores each ID exactly as it was passed to `fetchArticleDetails`, which for the main pipeline is the ESearch `idlist` value. The file is a JSON array; in memory the IDs are held in a `Set`.
 
 ```json
 ["123456", "789012", "345678"]
@@ -277,7 +277,7 @@ The cache stores each ID exactly as it was passed to `fetchArticleDetails`, whic
 ```mermaid
 graph TD
     accTitle: Batch Processing Strategy
-    accDescr: A large PMC ID list is split into batches of 50. Each batch is processed and the previous batch becomes eligible for garbage collection until no batches remain. Within a batch the tool makes the fetch API call, parses the XML, fetches each article's metadata from the PMC Cloud Service, downloads and verifies the images, and adds the handled articles to the cache.
+    accDescr: A large PMC ID list is split into batches of 50. Each batch is processed and the previous batch becomes eligible for garbage collection until no batches remain. Within a batch the tool skips the cached IDs, fetches each article's metadata from the PMC Cloud Service, downloads and verifies the images, and adds the handled articles to the cache.
 
     A[Large PMC ID List] --> B[Split into Batches of 50]
     B --> C[Process Batch 1]
@@ -290,8 +290,7 @@ graph TD
     H --> D
 
     subgraph "Batch Processing Details"
-        J[Fetch API Call] --> K[Parse XML]
-        K --> L[Fetch Article Metadata]
+        J[Skip Cached IDs] --> L[Fetch Article Metadata]
         L --> M[Download and Verify Images]
         M --> N[Add Handled IDs to Cache]
     end
@@ -333,7 +332,7 @@ graph LR
     K --> B
 ```
 
-The throttled queue covers ESearch and EFetch requests and each article's metadata lookup on the PMC Cloud Service, where the bucket listing and the metadata request run inside one throttled call. Image downloads from the PMC Cloud Service do not go through the queue.
+The throttled queue covers ESearch requests and each article's metadata lookup on the PMC Cloud Service, where the bucket listing and the metadata request run inside one throttled call. Image downloads from the PMC Cloud Service do not go through the queue.
 
 ## Monitoring and Logging Pipeline
 

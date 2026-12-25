@@ -9,16 +9,19 @@ The `searchArticleBySpecies` module handles the discovery of scientific publicat
 ```mermaid
 graph TD
     accTitle: searchArticlesBySpecies Module Architecture
-    accDescr: A species name is turned into a query, which is sent to the NCBI esearch API. The JSON response is processed to extract the PMC ID list, which is returned as an array. If the API call raises a network error, the error is logged and an empty array is returned.
+    accDescr: A species name is turned into a query, which is sent to the NCBI esearch API. The JSON response is processed to extract the PMC ID list and the total number of matches. If the reply lists every match, the ID list is returned as an array. If not, the search is repeated over PMC ID ranges, halving a range until its matches fit in one reply, and the joined ID list is returned. If a request fails or times out, or a reply holds an error instead of an ID list, the error is logged and an empty array is returned.
 
     A[Species Name Input] --> B[Query Construction]
     B --> C[NCBI E-search API Call]
     C --> D[JSON Response Processing]
     D --> E[PMC ID Extraction]
-    E --> F[Return ID Array]
+    E --> J{Every Match Listed?}
+    J -->|Yes| F[Return ID Array]
+    J -->|No| K[Search Each Half of the PMC ID Range]
+    K --> C
 
     subgraph "Error Handling"
-        G[Network Error] --> H[Log Error]
+        G[Request or Reply Error] --> H[Log Error]
         H --> I[Return Empty Array]
     end
 
@@ -43,8 +46,8 @@ export async function searchArticlesBySpecies(throttle: ThrottleFunction, specie
 ### Return Value
 
 - **Type**: `Promise<string[]>`
-- **Description**: The function returns the ID list provided by the NCBI response at `response.data.esearchresult.idlist`. The implementation returns the value directly from the API response (see [`src/processor/searchArticleBySpecies.ts`](../../../src/processor/searchArticleBySpecies.ts)).
-- **Example**: `["PMC123456", "PMC789012"]` (exact contents depend on the API response)
+- **Description**: The PMC IDs of every article matching the query, exactly as NCBI lists them in `esearchresult.idlist` (see [`src/processor/searchArticleBySpecies.ts`](../../../src/processor/searchArticleBySpecies.ts)).
+- **Example**: `["123456", "789012"]` (exact contents depend on the API response)
 
 ### API Integration
 
@@ -58,7 +61,7 @@ const params = {
 	db: "pmc", // PubMed Central database
 	term: encodeURIComponent(query),
 	retmode: "json", // JSON response format
-	retmax: "1000000", // Maximum results (high limit)
+	retmax: "9999", // The most IDs NCBI lists in one reply
 };
 ```
 
@@ -67,11 +70,11 @@ const params = {
 ```typescript
 // Human articles
 const humanQuery = "Homo_sapiens[organism] AND (open_access[Filter] OR author_manuscript[Filter])";
-// URL: ...esearch.fcgi?db=pmc&term=Homo_sapiens%5Borganism%5D%20AND%20(open_access%5BFilter%5D%20OR%20author_manuscript%5BFilter%5D)&retmode=json&retmax=1000000
+// URL: ...esearch.fcgi?db=pmc&term=Homo_sapiens%5Borganism%5D%20AND%20(open_access%5BFilter%5D%20OR%20author_manuscript%5BFilter%5D)&retmode=json&retmax=9999
 
 // Plant model organism
 const plantQuery = "Arabidopsis_thaliana[organism] AND (open_access[Filter] OR author_manuscript[Filter])";
-// URL: ...esearch.fcgi?db=pmc&term=Arabidopsis_thaliana%5Borganism%5D%20AND%20(open_access%5BFilter%5D%20OR%20author_manuscript%5BFilter%5D)&retmode=json&retmax=1000000
+// URL: ...esearch.fcgi?db=pmc&term=Arabidopsis_thaliana%5Borganism%5D%20AND%20(open_access%5BFilter%5D%20OR%20author_manuscript%5BFilter%5D)&retmode=json&retmax=9999
 ```
 
 ### Usage Examples
@@ -143,7 +146,7 @@ const pmcIds = await searchArticlesBySpecies(throttleWithKey, "Cannabis_sativa")
 	},
 	"esearchresult": {
 		"count": "1247",
-		"retmax": "1000000",
+		"retmax": "1247",
 		"retstart": "0",
 		"idlist": ["123456", "789012", "345678"],
 		"translationset": [],
@@ -156,39 +159,39 @@ const pmcIds = await searchArticlesBySpecies(throttleWithKey, "Cannabis_sativa")
 #### Processing Logic
 
 ```typescript
-// From the actual implementation
-try {
-	const response = await throttle(async () => await axios.get(url));
-	return response.data.esearchresult.idlist; // Returns array of PMC IDs
-} catch (error) {
-	console.error("Error fetching articles:", error);
-	return []; // Returns empty array on error
-}
+// Simplified from the implementation
+const { ids, count } = await requestIds(throttle, query);
+if (count <= ids.length) return ids; // The reply lists every match
+
+return await searchIdRange(throttle, query, 1, MAX_PMC_UID); // Search PMC ID ranges instead
 ```
+
+#### Searches Above 9,999 Matches
+
+ESearch lists at most 9,999 IDs for a query. When `count` is higher than the number of IDs listed, the function adds a PMC ID range to the query and halves the range until each half fits in one reply:
+
+```text
+<query> AND 1:999999999[uid]           more matches than one reply lists
+<query> AND 500000001:999999999[uid]   fits, IDs kept
+<query> AND 1:500000000[uid]           more matches than one reply lists, halved again
+```
+
+- The higher half is searched first, so newer articles stay ahead of older ones.
+- Every range request goes through the throttle.
+- If a range request fails, the whole search returns `[]`.
+- If the ranges list fewer IDs than the first reply counted, the shortfall is logged and the IDs found are returned.
 
 ### Error Handling
 
-#### Network Errors
+The function catches its own errors, logs them with the prefix `Error fetching articles:`, and returns `[]`, so the main loop continues with the next species:
 
-```typescript
-// Example: Network timeout
-try {
-	const pmcIds = await searchArticlesBySpecies(throttle, "Homo_sapiens");
-} catch (error) {
-	// Function handles errors internally, returns empty array
-	console.log(pmcIds); // []
-}
-```
-
-#### API Errors
-
-```typescript
-// Example: Rate limit exceeded (HTTP 429)
-// The throttle function prevents this, but if it occurs:
-// - Error is logged to console
-// - Empty array is returned
-// - Processing continues with next species
-```
+| Cause                                                         | Logged message                                          |
+| ------------------------------------------------------------- | ------------------------------------------------------- |
+| Request fails, for example with HTTP 429 or a network error   | The request error's message                             |
+| No reply within 30 seconds (`EUTILS_REQUEST_TIMEOUT_MS`)      | The request error's message                             |
+| Reply with status 200 that holds an `ERROR`                   | The `ERROR` text from NCBI                              |
+| Reply with no ID list and no `ERROR`                          | `ESearch returned no ID list`                           |
+| A range that cannot be split further still omits some matches | `ESearch listed <n> of <count> articles for PMC IDs...` |
 
 #### Invalid Species Names
 
@@ -205,7 +208,7 @@ console.log(pmcIds); // [] (empty array, not an error)
 ```mermaid
 sequenceDiagram
     accTitle: searchArticlesBySpecies Pipeline Integration
-    accDescr: The main process calls searchArticlesBySpecies with a species name. The function sends an HTTP GET request to NCBI esearch and receives a JSON response with PMC IDs, which it returns to the main process. If PMC IDs are found, the main process passes them to fetchArticleDetails; otherwise it logs that no articles were found.
+    accDescr: The main process calls searchArticlesBySpecies with a species name. The function sends an HTTP GET request to NCBI esearch and receives a JSON response with PMC IDs, sending further requests over PMC ID ranges when more articles match than one reply lists. It returns the PMC IDs to the main process. If PMC IDs are found, the main process passes them to fetchArticleDetails; otherwise it logs that no articles were found.
 
     participant M as Main Process
     participant S as searchArticlesBySpecies
@@ -215,6 +218,10 @@ sequenceDiagram
     M->>S: Call with species name
     S->>API: HTTP GET request
     API-->>S: JSON response with PMC IDs
+    opt More matches than the reply lists
+        S->>API: HTTP GET request per PMC ID range
+        API-->>S: JSON response with PMC IDs
+    end
     S-->>M: Return PMC ID array
 
     alt PMC IDs found
@@ -249,21 +256,12 @@ const throttleNoKey = throttledQueue({ maxPerInterval: 3, interval: 1000 });
 // With API key: 10 requests/second maximum
 const throttleWithKey = throttledQueue({ maxPerInterval: 10, interval: 1000 });
 
-// Processing time estimate for 10 species:
-// Without key: ~3.3 seconds minimum
-// With key: ~1 second minimum
+// A species with up to 9,999 matches takes one request; more matches take one request per PMC ID range
 ```
 
 #### Large Result Sets
 
-```typescript
-// NCBI returns up to 1,000,000 results by default
-// For very large species (like Homo sapiens), this captures most articles
-// Typical ranges:
-// - Model organisms: 1,000-50,000 articles
-// - Major species: 10,000-100,000+ articles
-// - Rare species: 10-1,000 articles
-```
+A search for `Arabidopsis_thaliana` returned 195,824 IDs in 100 seconds without an API key in December 2026.
 
 ### Testing Examples
 
@@ -292,7 +290,10 @@ describe("searchArticlesBySpecies", () => {
 		const result = await searchArticlesBySpecies(throttle, "Homo_sapiens");
 
 		expect(result).toEqual(["123456", "789012"]);
-		expect(axios.get).toHaveBeenCalledWith(expect.stringContaining("Homo_sapiens%5Borganism%5D"));
+		expect(axios.get).toHaveBeenCalledWith(
+			expect.stringContaining("Homo_sapiens%5Borganism%5D"),
+			expect.objectContaining({ timeout: 30000 }),
+		);
 	});
 });
 ```

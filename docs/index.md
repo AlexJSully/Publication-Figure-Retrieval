@@ -23,7 +23,7 @@ This tool is particularly valuable for researchers in bioinformatics, comparativ
 
 ## System Requirements
 
-- **Node.js**: Version 24 or higher
+- **Node.js**: Version 26 or higher
 - **RAM**: Minimum 4GB recommended
 - **Internet**: 7+ Mbps download speed recommended
 - **Storage**: Varies based on number of figures downloaded
@@ -33,15 +33,14 @@ This tool is particularly valuable for researchers in bioinformatics, comparativ
 ```mermaid
 graph TD
     accTitle: End-to-End Figure Retrieval Workflow
-    accDescr: The tool starts, loads the species list, and for each species searches PMC articles, gets PMC IDs, fetches article details, parses the XML response, fetches each article's metadata from the PMC Cloud Service, downloads the article's images and verifies each one's MD5 digest, and saves the verified images to a species and PMC ID directory before moving to the next species until all are complete.
+    accDescr: The tool starts, loads the species list, and for each species searches PMC articles, gets PMC IDs, skips the articles already in the cache, fetches each remaining article's metadata from the PMC Cloud Service, downloads the article's images and verifies each one's MD5 digest, and saves the verified images to a species and PMC ID directory before moving to the next species until all are complete.
 
     A[Start] --> B[Load Species List]
     B --> C[For Each Species]
     C --> D[Search PMC Articles]
     D --> E[Get Article PMC IDs]
-    E --> F[Fetch Article Details]
-    F --> G[Parse XML Response]
-    G --> H[Fetch Article Metadata from PMC Cloud Service]
+    E --> F[Skip Cached Articles]
+    F --> H[Fetch Article Metadata from PMC Cloud Service]
     H --> I[Download Images and Verify MD5]
     I --> J[Save to Species/PMCID Directory]
     J --> K{More Species?}
@@ -107,7 +106,7 @@ The tool will:
 
 1. Read species from [`src/data/species.json`](../src/data/species.json)
 2. Search PMC for each species (see [`src/processor/searchArticleBySpecies.ts`](../src/processor/searchArticleBySpecies.ts))
-3. For each article: fetch article XML, identify the PMC ID, fetch the article's metadata from the PMC Cloud Service, and download its images one at a time into `build/output/[species]/[pmcid]/`, writing only images that match their MD5 digest (see [`src/processor/parseFigures.ts`](../src/processor/parseFigures.ts) and [`src/processor/downloadArticleImages.ts`](../src/processor/downloadArticleImages.ts))
+3. For each article: fetch the article's metadata from the PMC Cloud Service, and download its images one at a time into `build/output/[species]/[pmcid]/`, writing only images that match their MD5 digest (see [`src/processor/downloadFigures.ts`](../src/processor/downloadFigures.ts) and [`src/processor/downloadArticleImages.ts`](../src/processor/downloadArticleImages.ts))
 4. Cache handled articles in `build/output/cache/id.json` to enable resume; articles that failed are not cached and are retried on the next run
 
 ### With API Key (Recommended)
@@ -127,13 +126,13 @@ Get your API key from [NCBI](https://ncbiinsights.ncbi.nlm.nih.gov/2017/11/02/ne
 ```mermaid
 sequenceDiagram
     accTitle: Data Flow Between Pipeline Functions and PMC
-    accDescr: The user runs npm run start, which calls main. Main calls searchArticlesBySpecies, which queries the PMC esearch endpoint and returns PMC IDs. Main then calls fetchArticleDetails, which queries the efetch endpoint in batches and receives XML. fetchArticleDetails calls parseFigures, which calls downloadArticleImages for each article. downloadArticleImages lists the PMC Cloud Service bucket for the article's versions, reads the metadata of the highest version, and downloads each image, saving the images whose MD5 digest matches to disk. parseFigures returns the handled PMC IDs to fetchArticleDetails, which records them in the cache, and the user receives organized files.
+    accDescr: The user runs npm run start, which calls main. Main calls searchArticlesBySpecies, which queries the PMC esearch endpoint and returns PMC IDs. Main then calls fetchArticleDetails, which skips cached IDs and calls downloadFigures for each batch of 50. downloadFigures calls downloadArticleImages for each article. downloadArticleImages lists the PMC Cloud Service bucket for the article's versions, reads the metadata of the highest version, and downloads each image, saving the images whose MD5 digest matches to disk. downloadFigures returns the handled PMC IDs to fetchArticleDetails, which records them in the cache, and the user receives organized files.
 
     participant User
     participant Main
     participant Search
     participant Fetch
-    participant Parse
+    participant Figures
     participant Download
     participant PMC as PMC Database
     participant Cloud as PMC Cloud Service
@@ -145,19 +144,18 @@ sequenceDiagram
     Search-->>Main: PMC IDs array
 
     Main->>Fetch: fetchArticleDetails(pmcIds)
-    Fetch->>PMC: efetch.fcgi?db=pmc&id=batch
-    PMC-->>Fetch: XML article data
+    Fetch->>Fetch: Skip cached IDs
 
-    Fetch->>Parse: parseFigures(xmlData)
-    Parse->>Download: downloadArticleImages(pmcId)
+    Fetch->>Figures: downloadFigures(batch of PMC IDs)
+    Figures->>Download: downloadArticleImages(pmcId)
     Download->>Cloud: List article versions and get metadata JSON
     Cloud-->>Download: Metadata with image URLs and MD5 digests
     Download->>Cloud: Get each image
     Cloud-->>Download: Image file
-    Download-->>Parse: Verified images saved to disk
-    Parse-->>Fetch: Handled PMC IDs
+    Download-->>Figures: Verified images saved to disk
+    Figures-->>Fetch: Handled PMC IDs
     Fetch->>Fetch: Cache handled IDs
-    Parse-->>User: Organized files
+    Figures-->>User: Organized files
 ```
 
 ## Output Structure
