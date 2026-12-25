@@ -1,6 +1,6 @@
 /** Test fixture standing in for the PMC Cloud Service bucket. */
-import type { AxiosRequestConfig, AxiosStatic } from "axios";
-import crypto from "crypto";
+import type { AxiosRequestConfig } from "axios";
+import crypto from "node:crypto";
 import { PMC_CLOUD_BASE_URL, PMC_CLOUD_BUCKET } from "../constants";
 
 /** One article version served by {@link fakePmcCloud}. */
@@ -38,8 +38,11 @@ export function mediaUrl(pmcid: string, version: number, name: string, md5?: str
  * does in Node. A URL in `failingUrls` rejects with a 500 error, and any other unknown URL rejects with a 404
  * error.
  */
-export function fakePmcCloud(articles: FakeArticle[], failingUrls: string[] = []): AxiosStatic["get"] {
-	const get = async (url: string, config?: AxiosRequestConfig) => {
+export function fakePmcCloud(
+	articles: FakeArticle[],
+	failingUrls: string[] = [],
+): (url: string, config?: AxiosRequestConfig) => Promise<{ data: unknown }> {
+	return async (url, config) => {
 		if (failingUrls.includes(url)) {
 			throw new Error("Request failed with status code 500");
 		}
@@ -80,9 +83,6 @@ export function fakePmcCloud(articles: FakeArticle[], failingUrls: string[] = []
 
 		throw new Error("Request failed with status code 404");
 	};
-
-	// The callers read only `data` from a reply, so the other response fields are left out
-	return get as AxiosStatic["get"];
 }
 
 /** Returns the ListObjectsV2 XML for the article versions whose keys start with `prefix`. */

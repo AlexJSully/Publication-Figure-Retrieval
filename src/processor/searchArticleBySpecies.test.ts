@@ -94,18 +94,13 @@ describe("searchArticlesBySpecies", () => {
 	});
 
 	describe("API key", () => {
-		const originalKey = process.env.NCBI_API_KEY;
-
 		afterEach(() => {
-			if (originalKey === undefined) {
-				delete process.env.NCBI_API_KEY;
-			} else {
-				process.env.NCBI_API_KEY = originalKey;
-			}
+			jest.restoreAllMocks();
 		});
 
-		/** Returns the `api_key` parameter of the first search request, or null when it has none. */
-		async function requestedApiKey(): Promise<string | null> {
+		/** Returns the `api_key` parameter sent when `NCBI_API_KEY` holds `key`, or null when none is sent. */
+		async function requestedApiKey(key: string | undefined): Promise<string | null> {
+			jest.replaceProperty(process, "env", { ...process.env, NCBI_API_KEY: key });
 			mockedAxios.get.mockResolvedValue({ data: { esearchresult: { idlist: [] } } });
 			await searchArticlesBySpecies(throttle, "Homo_sapiens");
 
@@ -113,15 +108,15 @@ describe("searchArticlesBySpecies", () => {
 		}
 
 		it("is sent with the search when NCBI_API_KEY is set", async () => {
-			process.env.NCBI_API_KEY = "test-key";
+			await expect(requestedApiKey("test-key")).resolves.toBe("test-key");
+		});
 
-			await expect(requestedApiKey()).resolves.toBe("test-key");
+		it("is sent without the line ending NCBI_API_KEY holds", async () => {
+			await expect(requestedApiKey("test-key\r\n")).resolves.toBe("test-key");
 		});
 
 		it("is left out of the search when NCBI_API_KEY is not set", async () => {
-			delete process.env.NCBI_API_KEY;
-
-			await expect(requestedApiKey()).resolves.toBeNull();
+			await expect(requestedApiKey(undefined)).resolves.toBeNull();
 		});
 	});
 

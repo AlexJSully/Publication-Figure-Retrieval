@@ -1,4 +1,4 @@
-import path from "path";
+import path from "node:path";
 import { IMAGE_EXTENSION_PATTERN, IMAGE_EXTENSION_PRIORITY, PMC_CLOUD_BUCKET } from "../constants";
 import type { ArticleMetadata } from "../types";
 

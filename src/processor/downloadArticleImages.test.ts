@@ -1,7 +1,7 @@
 import axios from "axios";
-import fs from "fs";
-import os from "os";
-import path from "path";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { type FakeArticle, fakePmcCloud, md5Of, mediaUrl } from "../__fixtures__/pmcCloud";
 import { PMC_CLOUD_BASE_URL } from "../constants";
 import { downloadArticleImages } from "./downloadArticleImages";

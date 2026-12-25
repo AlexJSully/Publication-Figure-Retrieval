@@ -1,6 +1,6 @@
-import axios from "axios";
-import fs from "fs";
-import path from "path";
+import axios, { type AxiosRequestConfig } from "axios";
+import fs from "node:fs";
+import path from "node:path";
 import { type FakeArticle, fakePmcCloud } from "../__fixtures__/pmcCloud";
 import { PMC_CLOUD_BASE_URL } from "../constants";
 import { fetchArticleDetails } from "./fetchArticleDetails";
@@ -84,13 +84,13 @@ describe("fetchArticleDetails", () => {
 		const ids = Array.from({ length: 51 }, (_, index) => String(1000 + index));
 		const bucket = fakePmcCloud([]);
 		let cacheAtSecondBatch: string[] = [];
-		mockedAxios.get.mockImplementation((async (url: string, config?: { params?: Record<string, unknown> }) => {
+		mockedAxios.get.mockImplementation(async (url: string, config?: AxiosRequestConfig) => {
 			if (config?.params?.prefix === `PMC${ids[50]}.`) {
 				cacheAtSecondBatch = readCache();
 			}
 
 			return bucket(url, config);
-		}) as typeof axios.get);
+		});
 
 		await fetchArticleDetails(throttle, ids, species);
 

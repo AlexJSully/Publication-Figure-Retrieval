@@ -1,5 +1,5 @@
-import fs from "fs";
-import path from "path";
+import fs from "node:fs";
+import path from "node:path";
 import { OUTPUT_DIR, articleOutputDir } from "../utils/outputPaths";
 
 /** Directory holding one cache file per species. */

@@ -1,6 +1,6 @@
 import axios from "axios";
-import fs from "fs";
-import path from "path";
+import fs from "node:fs";
+import path from "node:path";
 import { fakePmcCloud } from "../__fixtures__/pmcCloud";
 import { PMC_CLOUD_BASE_URL } from "../constants";
 import type { ThrottleFunction } from "../types";

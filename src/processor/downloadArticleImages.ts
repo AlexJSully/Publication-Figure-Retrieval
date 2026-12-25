@@ -1,7 +1,7 @@
 import axios from "axios";
-import crypto from "crypto";
-import fs from "fs";
-import path from "path";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { PMC_CLOUD_BASE_URL, PMC_CLOUD_REQUEST_TIMEOUT_MS } from "../constants";
 import type { ThrottleFunction } from "../types";
 import { getErrorMessage } from "../utils/getErrorMessage";

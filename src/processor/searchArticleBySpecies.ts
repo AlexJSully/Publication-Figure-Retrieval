@@ -9,6 +9,7 @@ import {
 } from "../constants";
 import type { NCBISearchResponse, ThrottleFunction } from "../types";
 import { getErrorMessage } from "../utils/getErrorMessage";
+import { getNcbiApiKey } from "../utils/ncbiApiKey";
 
 /** One ESearch reply: the IDs it lists, and how many articles match the query in total. */
 interface SearchResult {
@@ -111,9 +112,10 @@ async function requestIds(throttle: ThrottleFunction, term: string): Promise<Sea
 /** Returns the ESearch URL for a query, carrying the API key when `NCBI_API_KEY` is set. */
 function esearchUrl(term: string): string {
 	const params = new URLSearchParams({ db: "pmc", term, retmode: "json", retmax: String(ESEARCH_MAX_IDS) });
+	const apiKey = getNcbiApiKey();
 
-	if (process.env.NCBI_API_KEY) {
-		params.set("api_key", process.env.NCBI_API_KEY);
+	if (apiKey) {
+		params.set("api_key", apiKey);
 	}
 
 	return `${ESEARCH_URL}?${params}`;

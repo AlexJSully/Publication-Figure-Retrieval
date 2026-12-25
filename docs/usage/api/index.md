@@ -18,6 +18,7 @@ These functions call helpers from the modules below:
 - [`src/utils/pmcId.ts`](../../../src/utils/pmcId.ts): `withPmcPrefix` and `assertValidPmcId`
 - [`src/utils/outputPaths.ts`](../../../src/utils/outputPaths.ts): `OUTPUT_DIR` and `articleOutputDir`
 - [`src/utils/getErrorMessage.ts`](../../../src/utils/getErrorMessage.ts): `getErrorMessage`
+- [`src/utils/ncbiApiKey.ts`](../../../src/utils/ncbiApiKey.ts): `getNcbiApiKey`
 
 ## Execution Order
 
@@ -75,7 +76,7 @@ flowchart TD
 - Behaviour:
     - Builds an NCBI ESearch query with `term=<species>[organism] AND (open_access[Filter] OR author_manuscript[Filter])`, using the `open_access` and `author_manuscript` filters. PMC has no organism field, so NCBI matches the species name in any part of an article's text
     - Calls `esearch.fcgi` with `db=pmc`, `retmode=json`, and `retmax=9999` (`ESEARCH_MAX_IDS`), the most IDs NCBI lists in one reply
-    - Adds `api_key` when `NCBI_API_KEY` is present
+    - Adds `api_key`, without surrounding whitespace, when `NCBI_API_KEY` holds a key
     - Returns the reply's `esearchresult.idlist` when it lists every matching article
     - Otherwise repeats the query with `AND <low>:<high>[uid]`, halving the PMC ID range until each half fits in one reply, and returns all IDs with the highest range first
     - Logs `Retrieved <n> of <count> article IDs for <species>.` when the ranges list fewer IDs than the first reply counted
