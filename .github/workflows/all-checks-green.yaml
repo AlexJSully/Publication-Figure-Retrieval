@@ -51,9 +51,6 @@ jobs:
                           -f description="${2:0:140}" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
                   }
 
-                  # Gives the other workflows time to register.
-                  sleep 20
-
                   # A late event can belong to an older commit, so this looks up the pull request's newest one.
                   SHA=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$OWNER:$BRANCH" \
                       --jq '.[0].head.sha // empty')
@@ -62,6 +59,9 @@ jobs:
                       exit 0
                   fi
                   trap 'report error "Could not read the other workflows. Re-run this workflow."' ERR
+
+                  # Gives that commit's workflows time to register, so this must come after the lookup.
+                  sleep 20
 
                   # Counts only this repository's workflow files, and skips runs waiting for a person's approval.
                   # Keeps each workflow's newest run per event. Any conclusion not listed here counts as a failure.
