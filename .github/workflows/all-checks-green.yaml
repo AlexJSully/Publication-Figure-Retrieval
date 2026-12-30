@@ -1,0 +1,48 @@
+name: All checks green
+
+on:
+    pull_request:
+        types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+    checks: read
+    statuses: read
+
+jobs:
+    all-checks-green:
+        name: All checks green
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        steps:
+            - name: Wait for every other check on this commit
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  REPO: ${{ github.repository }}
+                  SHA: ${{ github.event.pull_request.head.sha }}
+                  SELF: All checks green
+              run: |
+                  sleep 20
+                  quiet=0
+                  while true; do
+                      runs=$(gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
+                          --jq '.check_runs[] | select(.name != env.SELF) | "\(.status) \(.conclusion) \(.name)"')
+                      statuses=$(gh api --paginate "repos/$REPO/commits/$SHA/status?per_page=100" \
+                          --jq '.statuses[] | "\(.state) \(.context)"')
+
+                      if echo "$runs" | grep -E '^completed (failure|cancelled|timed_out|action_required|startup_failure|stale) ' ||
+                          echo "$statuses" | grep -E '^(failure|error) '; then
+                          echo "A check failed."
+                          exit 1
+                      fi
+
+                      if echo "$runs" | grep -qvE '^(completed |$)' ||
+                          echo "$statuses" | grep -q '^pending '; then
+                          quiet=0
+                      else
+                          quiet=$((quiet + 1))
+                      fi
+
+                      [ "$quiet" -ge 3 ] && break
+                      sleep 20
+                  done
+                  echo "Everything that ran has passed."
