@@ -200,7 +200,7 @@ graph TD
 ```mermaid
 graph TD
     accTitle: Error Recovery Workflow
-    accDescr: When an operation runs and an error occurs, the tool identifies where it happened and logs it with console.error or console.log, then continues with the next item. A failed species search request is sent again up to three times, and then the search returns an empty array. A batch error, such as a failed cache write, leaves the cache file on disk as it was and continues with the next batch. An image that fails to download or verify is logged and the remaining images of the article are still downloaded. An article error is logged and the article is left uncached before the next article, except an article that is not in the PMC Article Datasets, which is logged and cached as handled. The cache directory is created when it is missing, and an article's output directory is created when its first verified image is written. Article and image requests are not retried within a run; uncached articles are retried on the next run.
+    accDescr: When an operation runs and an error occurs, the tool identifies where it happened and logs it with console.error or console.log, then continues with the next item. A failed species search request is sent again up to three times, and then the search rejects; main logs it, records the species as failed, continues with the next species, lists the failed species at the end, and sets process.exitCode to 1. A batch error, such as a failed cache write, leaves the cache file on disk as it was and continues with the next batch. An image that fails to download or verify is logged and the remaining images of the article are still downloaded. An article error is logged and the article is left uncached before the next article, except an article that is not in the PMC Article Datasets, which is logged and cached as handled. The cache directory is created when it is missing, and an article's output directory is created when its first verified image is written. Article and image requests are not retried within a run; uncached articles are retried on the next run.
 
     A[Operation Start] --> B[Execute Operation]
     B --> C{Error Occurred?}
@@ -208,7 +208,7 @@ graph TD
     C -->|No| D[Operation Success]
     C -->|Yes| E[Identify Where It Occurred]
 
-    E --> F[Species search: retry up to 3 times, then log and return empty array]
+    E --> F[Species search: retry up to 3 times, then reject; main logs, records failure, exits 1]
     E --> G[Batch or cache write: log, keep previous cache file, continue next batch]
     E --> R[Image: log and continue next image]
     E --> H[Article: log, leave uncached, continue next article]

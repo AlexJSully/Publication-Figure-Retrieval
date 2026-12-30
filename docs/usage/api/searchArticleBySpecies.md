@@ -9,7 +9,7 @@ The `searchArticleBySpecies` module handles the discovery of scientific publicat
 ```mermaid
 graph TD
     accTitle: searchArticlesBySpecies Module Architecture
-    accDescr: A species name is turned into a query, which is sent to the NCBI esearch API. The JSON response is processed to extract the PMC ID list and the total number of matches. If the reply lists every match, the ID list is returned as an array. If not, the search is repeated over PMC ID ranges, halving a range until its matches fit in one reply, and the joined ID list is returned. If a request fails or times out, or a reply holds an error or no ID list, the request is sent again up to three times; if it still fails, the error is logged and an empty array is returned.
+    accDescr: A species name is turned into a query, which is sent to the NCBI esearch API. The JSON response is processed to extract the PMC ID list and the total number of matches. If the reply lists every match, the ID list is returned as an array. If not, the search is repeated over PMC ID ranges, halving a range until its matches fit in one reply, and the joined ID list is returned. If a request fails or times out, or a reply holds an error or no ID list, the request is sent again up to three times; if it still fails, the error is thrown to the caller.
 
     A[Species Name Input] --> B[Query Construction]
     B --> C[NCBI E-search API Call]
@@ -22,8 +22,7 @@ graph TD
 
     subgraph "Error Handling"
         G[Request or Reply Error] --> L{Retries Left?}
-        L -->|No| H[Log Error]
-        H --> I[Return Empty Array]
+        L -->|No| H[Throw Error]
     end
 
     C --> G
@@ -48,7 +47,8 @@ export async function searchArticlesBySpecies(throttle: ThrottleFunction, specie
 ### Return Value
 
 - **Type**: `Promise<string[]>`
-- **Description**: The PMC IDs of every article matching the query, exactly as NCBI lists them in `esearchresult.idlist` (see [`src/processor/searchArticleBySpecies.ts`](../../../src/processor/searchArticleBySpecies.ts)).
+- **Description**: The PMC IDs of every article matching the query, exactly as NCBI lists them in `esearchresult.idlist` (see [`src/processor/searchArticleBySpecies.ts`](../../../src/processor/searchArticleBySpecies.ts)), or an empty array when no articles match.
+- **Throws**: Rejects with a `RetryError` when a request still fails after its retries, or an `Error` when NCBI rejects the request as invalid or a range that cannot be split further still omits matches.
 - **Example**: `["123456", "789012"]` (exact contents depend on the API response)
 
 ### API Integration
@@ -185,16 +185,16 @@ ESearch lists at most 9,999 IDs for a query. When `count` is higher than the num
 
 - The higher half is searched first, so newer articles stay ahead of older ones.
 - Every range request goes through the throttle.
-- If a range request still fails after its retries, the whole search returns `[]`.
+- If a range request still fails after its retries, the whole search rejects with that error rather than returning a partial list.
 - If the ranges list fewer IDs than the first reply counted, the shortfall is logged and the IDs found are returned.
 
 ### Error Handling
 
 A request that fails, or whose reply holds an `ERROR` or no ID list, is logged as `ESearch request failed: <message>` and sent again up to 3 times (`ESEARCH_MAX_RETRIES`), 5 seconds apart (`ESEARCH_RETRY_DELAY_MS`). A request rejected with an HTTP 4xx status other than 429 is not sent again. The retries run in the throttle, which needs `maxRetries` set as in [`src/index.ts`](../../../src/index.ts); without it, `throttled-queue` allows 30.
 
-The function catches the errors that remain, logs them with the prefix `Error fetching articles:`, and returns `[]`, so the main loop continues with the next species:
+The function lets the errors that remain reject the returned promise so callers can distinguish a failed search from an empty result. `main` catches the error, logs it with the prefix `Error fetching articles:`, records the species, continues with the remaining species, prints the failed species list at the end, and sets `process.exitCode = 1`:
 
-| Cause                                                         | Logged message                                          |
+| Cause                                                         | Error message                                           |
 | ------------------------------------------------------------- | ------------------------------------------------------- |
 | Request fails, for example with HTTP 429 or a network error   | The request error's message                             |
 | No reply within 30 seconds (`EUTILS_REQUEST_TIMEOUT_MS`)      | The request error's message                             |
@@ -217,7 +217,7 @@ console.log(pmcIds); // [] (empty array, not an error)
 ```mermaid
 sequenceDiagram
     accTitle: searchArticlesBySpecies Pipeline Integration
-    accDescr: The main process calls searchArticlesBySpecies with a species name. The function sends an HTTP GET request to NCBI esearch and receives a JSON response with PMC IDs, sending further requests over PMC ID ranges when more articles match than one reply lists. It returns the PMC IDs to the main process. If PMC IDs are found, the main process passes them to fetchArticleDetails; otherwise it logs that there are no articles to process.
+    accDescr: The main process calls searchArticlesBySpecies with a species name. The function sends an HTTP GET request to NCBI esearch and receives a JSON response with PMC IDs, sending further requests over PMC ID ranges when more articles match than one reply lists. It returns the PMC IDs to the main process, or rejects if the search fails. If the search fails, the main process logs the error, records the species as failed, and continues with the next species. If PMC IDs are found, the main process passes them to fetchArticleDetails; otherwise it logs that there are no articles to process.
 
     participant M as Main Process
     participant S as searchArticlesBySpecies
@@ -316,6 +316,7 @@ describe("searchArticlesBySpecies", () => {
     ```typescript
     // Check the console: this line means the search failed, not that nothing matched
     // Error fetching articles: <message> { species: 'Homo_sapiens' }
+    // The run also prints "Search failed for <n> species: ..." and exits with code 1
     ```
 
 2. **Rate Limiting Errors**

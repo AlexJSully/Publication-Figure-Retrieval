@@ -35,7 +35,7 @@ These functions call helpers from the modules below:
 ```mermaid
 flowchart TD
     accTitle: API Processing Pipeline
-    accDescr: main loads species keys and calls searchArticlesBySpecies for each species. If no PMC IDs are returned it logs that and moves to the next species. Otherwise fetchArticleDetails reads the species' cache file, splits the IDs into batches of 50 and skips IDs already cached; a batch with no new IDs is skipped. For a batch with new IDs it calls downloadFigures, which handles one article at a time. For each article it calls downloadArticleImages, which fetches the article metadata through the throttle by listing the PMC Cloud Service bucket for the highest article version and reading its metadata JSON. It selects one image per figure by extension priority, downloads each image, verifies its MD5 digest and writes verified images to build/output/species/pmcid. Articles whose image download completes, including articles with no selected images, and articles not in the PMC Article Datasets are reported as handled; other failures are logged and left out. fetchArticleDetails then adds only the handled IDs to the cache file and continues with the next batch.
+    accDescr: main loads species keys and calls searchArticlesBySpecies for each species. If the search fails it logs the error, records the species as failed, and moves to the next species. If no PMC IDs are returned it logs that and moves to the next species. Otherwise fetchArticleDetails reads the species' cache file, splits the IDs into batches of 50 and skips IDs already cached; a batch with no new IDs is skipped. For a batch with new IDs it calls downloadFigures, which handles one article at a time. For each article it calls downloadArticleImages, which fetches the article metadata through the throttle by listing the PMC Cloud Service bucket for the highest article version and reading its metadata JSON. It selects one image per figure by extension priority, downloads each image, verifies its MD5 digest and writes verified images to build/output/species/pmcid. Articles whose image download completes, including articles with no selected images, and articles not in the PMC Article Datasets are reported as handled; other failures are logged and left out. fetchArticleDetails then adds only the handled IDs to the cache file and continues with the next batch. After all species finish, main lists any failed species and sets process.exitCode to 1.
 
     A[main in src/index.ts] --> B[Load species keys from src/data/species.json]
     B --> C[searchArticlesBySpecies for each species]
@@ -69,6 +69,7 @@ flowchart TD
     - Configures API request throughput via `throttled-queue`
     - Iterates all species keys in [`src/data/species.json`](../../../src/data/species.json)
     - Dispatches species-level processing through `searchArticlesBySpecies` and `fetchArticleDetails`
+    - Catches a failed species search, logs `Error fetching articles:`, continues with the remaining species, prints the failed species summary at the end, and sets `process.exitCode = 1`
 
 ### `searchArticlesBySpecies(throttle, species): Promise<string[]>`
 
@@ -81,7 +82,7 @@ flowchart TD
     - Otherwise repeats the query with `AND <low>:<high>[uid]`, halving the PMC ID range until each half fits in one reply, and returns all IDs with the highest range first
     - Logs `Retrieved <n> of <count> article IDs for <species>.` when the ranges list fewer IDs than the first reply counted
     - Sends a request again, up to 3 times (`ESEARCH_MAX_RETRIES`) and 5 seconds apart (`ESEARCH_RETRY_DELAY_MS`), when it fails or its reply holds an `ERROR` or no ID list. A request rejected with an HTTP 4xx status other than 429 is not sent again
-    - Logs the error and returns `[]` when a request still fails
+    - Rejects with the error when a request still fails after its retries, NCBI rejects the request as invalid, or a range that cannot be split further still omits matches
     - Uses a 30 second request timeout (`EUTILS_REQUEST_TIMEOUT_MS`)
 
 ### `fetchArticleDetails(throttle, pmids, species): Promise<void>`

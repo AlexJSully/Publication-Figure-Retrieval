@@ -29,9 +29,9 @@ interface SearchResult {
  * When `NCBI_API_KEY` is set, it appends the key to the request.
  * When more articles match than one reply can hold, it repeats the search over PMC ID ranges.
  *
- * When a request still fails after its retries, it logs the error and returns an empty array.
- *
- * @returns {Promise<string[]>} A promise that resolves to an array of PMCIDs.
+ * @returns {Promise<string[]>} A promise that resolves to an array of PMCIDs, or an empty array when no articles match.
+ * @throws {RetryError} If a request still fails after the throttle's retries run out.
+ * @throws {Error} If NCBI rejects a request as invalid or a range that cannot be split further still omits matches.
  *
  * @example
  * const throttle = throttledQueue({ maxPerInterval: 3, interval: 1000 });
@@ -47,23 +47,17 @@ export async function searchArticlesBySpecies(
 	// Construct the species query with the open_access and author_manuscript filters.
 	const query = `${species}[organism] AND (open_access[Filter] OR author_manuscript[Filter])`;
 
-	try {
-		const { ids, count } = await requestIds(throttle, query);
-		if (count <= ids.length) return ids;
+	const { ids, count } = await requestIds(throttle, query);
+	if (count <= ids.length) return ids;
 
-		console.log(`Found ${count} articles for ${species}; retrieving their IDs in ranges...`);
-		const allIds = await searchIdRange(throttle, query, 1, MAX_PMC_UID);
+	console.log(`Found ${count} articles for ${species}; retrieving their IDs in ranges...`);
+	const allIds = await searchIdRange(throttle, query, 1, MAX_PMC_UID);
 
-		if (allIds.length < count) {
-			console.error(`Retrieved ${allIds.length} of ${count} article IDs for ${species}.`);
-		}
-
-		return allIds;
-	} catch (error: unknown) {
-		console.error("Error fetching articles:", getErrorMessage(error), { species });
-
-		return [];
+	if (allIds.length < count) {
+		console.error(`Retrieved ${allIds.length} of ${count} article IDs for ${species}.`);
 	}
+
+	return allIds;
 }
 
 /**
