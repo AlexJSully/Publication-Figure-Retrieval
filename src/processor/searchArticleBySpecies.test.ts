@@ -10,10 +10,8 @@ describe("searchArticlesBySpecies", () => {
 	type TestCase = {
 		name: string;
 		species: string;
-		mockResponse?: { data: { esearchresult: { idlist: string[] } } };
-		mockError?: Error;
+		mockResponse: { data: { esearchresult: { idlist: string[] } } };
 		wantIds: string[];
-		wantError?: boolean;
 	};
 
 	const throttle = async <T>(fn: () => Promise<T>) => fn();
@@ -37,13 +35,6 @@ describe("searchArticlesBySpecies", () => {
 			wantIds: ["PMC123456", "PMC654321"],
 		},
 		{
-			name: "returns empty array when API call fails",
-			species: "Invalid species",
-			mockError: new Error("Network error"),
-			wantIds: [],
-			wantError: true,
-		},
-		{
 			name: "returns empty array for species with no results",
 			species: "Nonexistent species",
 			mockResponse: {
@@ -57,30 +48,21 @@ describe("searchArticlesBySpecies", () => {
 		},
 	];
 
-	it.each(testCases)("$name", async ({ species, mockResponse, mockError, wantIds, wantError }) => {
-		// Arrange
-		if (mockError) {
-			mockedAxios.get.mockRejectedValue(mockError);
-		} else if (mockResponse) {
-			mockedAxios.get.mockResolvedValue(mockResponse);
-		}
+	it.each(testCases)("$name", async ({ species, mockResponse, wantIds }) => {
+		mockedAxios.get.mockResolvedValue(mockResponse);
 
-		const consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
-
-		// Act
 		const result = await searchArticlesBySpecies(throttle, species);
 
-		// Assert
 		expect(result).toEqual(wantIds);
+	});
 
-		if (wantError && mockError) {
-			expect(consoleErrorSpy).toHaveBeenCalledWith(
-				"Error fetching articles:",
-				mockError.message,
-				expect.objectContaining({ species }),
-			);
-		}
+	it("rejects when API call fails", async () => {
+		mockedAxios.get.mockRejectedValue(new Error("Network error"));
+		const consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
 
+		await expect(searchArticlesBySpecies(throttle, "Invalid species")).rejects.toThrow("Network error");
+
+		expect(consoleErrorSpy).not.toHaveBeenCalled();
 		consoleErrorSpy.mockRestore();
 	});
 
@@ -140,13 +122,13 @@ describe("searchArticlesBySpecies", () => {
 			want: "Search Backend failed",
 		},
 		{ name: "text that is not JSON", data: "<html>", want: "ESearch returned no ID list" },
-	])("logs an error and returns no IDs when the reply holds $name", async ({ data, want }) => {
+	])("rejects when the reply holds $name", async ({ data, want }) => {
 		const consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
 		mockedAxios.get.mockResolvedValue({ data });
 
-		await expect(searchArticlesBySpecies(throttle, "Homo_sapiens")).resolves.toEqual([]);
+		await expect(searchArticlesBySpecies(throttle, "Homo_sapiens")).rejects.toThrow(want);
 
-		expect(consoleErrorSpy).toHaveBeenCalledWith("Error fetching articles:", want, { species: "Homo_sapiens" });
+		expect(consoleErrorSpy).not.toHaveBeenCalled();
 		consoleErrorSpy.mockRestore();
 	});
 
@@ -157,9 +139,14 @@ describe("searchArticlesBySpecies", () => {
 		async function searchWithRetries(): Promise<string[]> {
 			const queue = throttledQueue({ maxRetries: ESEARCH_MAX_RETRIES });
 			const search = searchArticlesBySpecies(queue, "Homo_sapiens");
+			// Attach a handler before advancing timers so a rejection is not reported as unhandled.
+			const settled = search.catch((error: unknown) => ({ error }));
 			await jest.runAllTimersAsync();
 
-			return await search;
+			const result = await settled;
+			if ("error" in result) throw result.error;
+
+			return result;
 		}
 
 		/** Returns the error axios raises for a reply with the given HTTP status. */
@@ -201,23 +188,22 @@ describe("searchArticlesBySpecies", () => {
 			expect(errorSpy).not.toHaveBeenCalled();
 		});
 
-		it("stops at the retry limit and logs the request's own error", async () => {
+		it("stops at the retry limit and throws the request's own error", async () => {
 			mockedAxios.get.mockRejectedValue(httpError(500));
 
-			await expect(searchWithRetries()).resolves.toEqual([]);
+			await expect(searchWithRetries()).rejects.toThrow("Request failed with status code 500");
 
 			expect(mockedAxios.get).toHaveBeenCalledTimes(1 + ESEARCH_MAX_RETRIES);
-			expect(errorSpy).toHaveBeenCalledWith("Error fetching articles:", "Request failed with status code 500", {
-				species: "Homo_sapiens",
-			});
+			expect(errorSpy).not.toHaveBeenCalled();
 		});
 
 		it("does not repeat a request NCBI rejects as invalid", async () => {
 			mockedAxios.get.mockRejectedValue(httpError(400));
 
-			await expect(searchWithRetries()).resolves.toEqual([]);
+			await expect(searchWithRetries()).rejects.toThrow("Request failed with status code 400");
 
 			expect(mockedAxios.get).toHaveBeenCalledTimes(1);
+			expect(errorSpy).not.toHaveBeenCalled();
 		});
 	});
 
@@ -275,22 +261,24 @@ describe("searchArticlesBySpecies", () => {
 			expect(mockedAxios.get).toHaveBeenCalledTimes(1);
 		});
 
-		it("returns no IDs, rather than a partial list, when one range request fails", async () => {
+		it("throws, rather than returning a partial list, when one range request fails", async () => {
 			serveEsearch(allIds, 5);
 
-			await expect(searchArticlesBySpecies(throttle, "Arabidopsis_thaliana")).resolves.toEqual([]);
+			await expect(searchArticlesBySpecies(throttle, "Arabidopsis_thaliana")).rejects.toThrow(
+				"Request failed with status code 500",
+			);
 
-			expect(errorSpy).toHaveBeenCalledWith("Error fetching articles:", "Request failed with status code 500", {
-				species: "Arabidopsis_thaliana",
-			});
+			expect(errorSpy).not.toHaveBeenCalled();
 		});
 
-		it("stops with an error when a reply counts matches but lists none", async () => {
+		it("throws when a reply counts matches but lists none", async () => {
 			mockedAxios.get.mockResolvedValue({ data: { esearchresult: { count: "20000", idlist: [] } } });
 
-			await expect(searchArticlesBySpecies(throttle, "Arabidopsis_thaliana")).resolves.toEqual([]);
+			await expect(searchArticlesBySpecies(throttle, "Arabidopsis_thaliana")).rejects.toThrow(
+				"ESearch listed 0 of 20000 articles for PMC IDs 1 to 999999999",
+			);
 
-			expect(errorSpy).toHaveBeenCalledTimes(1);
+			expect(errorSpy).not.toHaveBeenCalled();
 			expect(mockedAxios.get.mock.calls.length).toBeLessThan(5);
 		});
 

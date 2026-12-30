@@ -4,6 +4,7 @@ import speciesData from "./data/species.json";
 import { fetchArticleDetails } from "./processor/fetchArticleDetails";
 import { searchArticlesBySpecies } from "./processor/searchArticleBySpecies";
 import type { SpeciesData } from "./types";
+import { getErrorMessage } from "./utils/getErrorMessage";
 import { getNcbiApiKey } from "./utils/ncbiApiKey";
 
 /**
@@ -26,15 +27,30 @@ const speciesList = Object.keys(speciesData as SpeciesData);
 
 /** Runs the end-to-end retrieval workflow for all configured species. */
 export async function main() {
+	const failedSpecies: string[] = [];
+
 	for (const species of speciesList) {
 		console.log(`Searching articles for the species: ${species}...`);
-		const pmids = await searchArticlesBySpecies(throttle, species);
 
-		if (pmids?.length > 0) {
+		let pmids: string[];
+		try {
+			pmids = await searchArticlesBySpecies(throttle, species);
+		} catch (error: unknown) {
+			console.error("Error fetching articles:", getErrorMessage(error), { species });
+			failedSpecies.push(species);
+			continue;
+		}
+
+		if (pmids.length > 0) {
 			await fetchArticleDetails(throttle, pmids, species);
 		} else {
 			console.log(`No articles to process for the species: ${species}.`);
 		}
+	}
+
+	if (failedSpecies.length > 0) {
+		console.error(`Search failed for ${failedSpecies.length} species: ${failedSpecies.join(", ")}.`);
+		process.exitCode = 1;
 	}
 }
 

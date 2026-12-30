@@ -134,7 +134,7 @@ const url = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?${params
 
 **Searches above 9,999 matches:**
 
-ESearch lists at most 9,999 PMC IDs per query. When a query matches more, the module adds a PMC ID range such as `AND 1:500000000[uid]` to the query and halves the range until the matches of each half fit in one reply. The higher half is searched first, so newer articles stay ahead of older ones. If a range still fails after its retries, the error is logged and the species returns an empty list rather than a partial one.
+ESearch lists at most 9,999 PMC IDs per query. When a query matches more, the module adds a PMC ID range such as `AND 1:500000000[uid]` to the query and halves the range until the matches of each half fit in one reply. The higher half is searched first, so newer articles stay ahead of older ones. If a range still fails after its retries, the search rejects with that error rather than returning a partial list.
 
 PMC has no organism field, so NCBI matches the species name in any part of an article's text (see [Fields Searched](../usage/api/searchArticleBySpecies.md#fields-searched)).
 
@@ -244,12 +244,12 @@ graph TD
 ```mermaid
 graph TD
     accTitle: Error Handling and Continuation Flow
-    accDescr: When an operation runs, the tool checks whether an error occurred. If not, processing continues. If an error occurs, the tool classifies where it happened. A failed species search request is sent again up to three times; if it still fails, the error is logged with console.error and the search returns an empty array. A batch error, such as a failed cache write, is logged, the cache file on disk stays as it was, and processing continues with the next batch. When an article's images cannot be retrieved, the tool checks whether the article is missing from the PMC Article Datasets. If it is, the tool logs that with console.log and counts the article as handled so it is cached. Any other article error is logged with console.error, the article is left out of the cache, and processing continues with the next article. Article and image requests are not retried within a run; uncached articles are retried on the next run.
+    accDescr: When an operation runs, the tool checks whether an error occurred. If not, processing continues. If an error occurs, the tool classifies where it happened. A failed species search request is sent again up to three times; if it still fails, the search rejects and main logs the error with console.error, records the species as failed, continues with the next species, and sets process.exitCode to 1 at the end. A batch error, such as a failed cache write, is logged, the cache file on disk stays as it was, and processing continues with the next batch. When an article's images cannot be retrieved, the tool checks whether the article is missing from the PMC Article Datasets. If it is, the tool logs that with console.log and counts the article as handled so it is cached. Any other article error is logged with console.error, the article is left out of the cache, and processing continues with the next article. Article and image requests are not retried within a run; uncached articles are retried on the next run.
 
     A[Operation Start] --> B{Error Occurred?}
     B -->|No| C[Continue Processing]
     B -->|Yes| D{Where did it occur?}
-    D -->|Species search| E[Retry up to 3 times, then console.error and return empty array]
+    D -->|Species search| E[Retry up to 3 times, then reject; main logs, records failure, and exits 1]
     D -->|Batch or cache write| F[console.error, keep previous cache file, continue next batch]
     D -->|Article images| G{Article not in PMC Article Datasets?}
     G -->|Yes| H[console.log and count article as handled]
@@ -317,7 +317,7 @@ graph TB
 
 The system logs operation-level failures and continues processing subsequent species/articles:
 
-1. **Search failures**: `searchArticlesBySpecies` retries a failed or timed-out request, or an error reported in an ESearch reply, up to 3 times, then logs it and returns an empty list
+1. **Search failures**: `searchArticlesBySpecies` retries a failed or timed-out request, or an error reported in an ESearch reply, up to 3 times, then rejects. `main` logs the error, records the species as failed, continues with the remaining species, prints the failed species list at the end, and sets `process.exitCode = 1`
 2. **Batch failures**: `fetchArticleDetails` logs a failed cache write and continues with remaining batches
 3. **Article failures**: `downloadFigures` logs article-level failures, leaves those articles out of the IDs it returns so they are not cached, and continues with remaining articles. An article that is not in the PMC Article Datasets is logged and counted as handled.
 4. **Image failures**: `downloadArticleImages` logs each image that fails to download or verify, continues with the remaining images, and then throws so the article is retried on the next run
