@@ -1,48 +1,79 @@
 name: All checks green
 
+# Posts one commit status, "All checks green", that a ruleset can require. It never checks out code.
 on:
     pull_request:
         types: [opened, synchronize, reopened, ready_for_review]
+    # Fires when any run starts or ends, re-runs included, so the status follows a late or repeated run.
+    workflow_run:
+        workflows: ["**", "!All checks green"]
+        types: [in_progress, completed]
 
 permissions:
-    checks: read
-    statuses: read
+    actions: read
+    pull-requests: read
+    statuses: write
+
+# One run per pull request. A new commit cancels the active run; any other event waits for it to finish.
+concurrency:
+    group: >-
+        all-checks-green-${{ github.event.pull_request.head.repo.full_name
+        || github.event.workflow_run.head_repository.full_name }}-${{
+        github.head_ref || github.event.workflow_run.head_branch }}
+    cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 jobs:
-    all-checks-green:
-        name: All checks green
-        runs-on: ubuntu-latest
-        timeout-minutes: 30
+    evaluate:
+        # Must differ from the status name, or a ruleset would match this job instead of the status.
+        name: Evaluate checks
+        # A fork's pull_request token is read-only, so forks are reported by workflow_run alone.
+        if: >-
+            (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+            github.event.pull_request.head.repo.full_name == github.repository) ||
+            (github.event_name == 'workflow_run' &&
+            (github.event.workflow_run.event == 'pull_request' ||
+            github.event.workflow_run.head_branch != github.event.repository.default_branch))
+        runs-on: ubuntu-slim
+        # A run reads the results once and exits, so this does not depend on how long the other workflows take.
+        timeout-minutes: 5
         steps:
-            - name: Wait for every other check on this commit
+            - name: Report the combined result
               env:
                   GH_TOKEN: ${{ github.token }}
-                  REPO: ${{ github.repository }}
-                  SHA: ${{ github.event.pull_request.head.sha }}
-                  SELF: All checks green
+                  OWNER: ${{ github.event.pull_request.head.repo.owner.login || github.event.workflow_run.head_repository.owner.login }}
+                  BRANCH: ${{ github.head_ref || github.event.workflow_run.head_branch }}
               run: |
+                  set -euo pipefail
+
+                  report() {
+                      echo "$1: $2"
+                      gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$1" -f context="All checks green" \
+                          -f description="${2:0:140}" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+                  }
+
+                  # Gives the other workflows time to register.
                   sleep 20
-                  quiet=0
-                  while true; do
-                      runs=$(gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
-                          --jq '.check_runs[] | select(.name != env.SELF) | "\(.status) \(.conclusion) \(.name)"')
-                      statuses=$(gh api --paginate "repos/$REPO/commits/$SHA/status?per_page=100" \
-                          --jq '.statuses[] | "\(.state) \(.context)"')
 
-                      if echo "$runs" | grep -E '^completed (failure|cancelled|timed_out|action_required|startup_failure|stale) ' ||
-                          echo "$statuses" | grep -E '^(failure|error) '; then
-                          echo "A check failed."
-                          exit 1
-                      fi
+                  # A late event can belong to an older commit, so this looks up the pull request's newest one.
+                  SHA=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$OWNER:$BRANCH" \
+                      --jq '.[0].head.sha // empty')
+                  if [[ -z $SHA ]]; then
+                      echo "No open pull request for $OWNER:$BRANCH."
+                      exit 0
+                  fi
+                  trap 'report error "Could not read the other workflows. Re-run this workflow."' ERR
 
-                      if echo "$runs" | grep -qvE '^(completed |$)' ||
-                          echo "$statuses" | grep -q '^pending '; then
-                          quiet=0
-                      else
-                          quiet=$((quiet + 1))
-                      fi
-
-                      [ "$quiet" -ge 3 ] && break
-                      sleep 20
-                  done
-                  echo "Everything that ran has passed."
+                  # Counts only this repository's workflow files, and skips runs waiting for a person's approval.
+                  # Keeps each workflow's newest run per event. Any conclusion not listed here counts as a failure.
+                  result=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$SHA&per_page=100" | jq -rs '
+                      [.[].workflow_runs[]
+                          | select((.path | startswith(".github/workflows/")) and .name != env.GITHUB_WORKFLOW
+                              and .status != "waiting" and .conclusion != "action_required")]
+                      | group_by([.path, .event]) | map(max_by(.run_number))
+                      | map(select(.status != "completed")) as $waiting
+                      | map(select(.status == "completed" and (.conclusion | IN("success", "neutral", "skipped") | not))) as $failed
+                      | def names: map(.name) | join(", ");
+                        if $failed != [] then "failure Failed: \($failed | names)"
+                        elif $waiting != [] then "pending Waiting for: \($waiting | names)"
+                        else "success Every workflow that ran has passed." end')
+                  report "${result%% *}" "${result#* }"
